@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Atelier AI"
+rootProject.name = "Nasser Outfit"
 
 include(":app")

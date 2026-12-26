@@ -21,6 +21,7 @@ import com.example.data.local.UserPreferencesDataStore
 import com.example.data.local.WardrobeItemEntity
 import com.example.data.model.FitPreference
 import com.example.data.model.OutfitStyleNote
+import com.example.data.model.StyleTag
 import com.example.data.model.UserPreferences
 import com.example.data.model.WardrobeCategory
 import kotlinx.coroutines.Dispatchers
@@ -93,8 +94,10 @@ class AtelierRepository(
                 WardrobeItemEntity(
                     name = "Camel Cashmere Blazer",
                     category = WardrobeCategory.TOPS.id,
+                    subType = "Blazer",
+                    styleTag = StyleTag.SMART_FORMAL.id,
                     colorTag = "Camel",
-                    brandTag = "Atelier Edit",
+                    brandTag = "Nasser Edit",
                     notes = "Double-breasted structured wool blend",
                     filePath = blazer.filePath,
                     fileSizeBytes = blazer.fileSizeBytes,
@@ -105,8 +108,10 @@ class AtelierRepository(
                 WardrobeItemEntity(
                     name = "Pleated Wide Trousers",
                     category = WardrobeCategory.BOTTOMS.id,
+                    subType = "Trousers",
+                    styleTag = StyleTag.MINIMALIST.id,
                     colorTag = "Obsidian",
-                    brandTag = "Atelier Edit",
+                    brandTag = "Nasser Edit",
                     notes = "High-waisted tailored drape",
                     filePath = trousers.filePath,
                     fileSizeBytes = trousers.fileSizeBytes,
@@ -117,8 +122,10 @@ class AtelierRepository(
                 WardrobeItemEntity(
                     name = "Ivory Leather Sneakers",
                     category = WardrobeCategory.SHOES.id,
+                    subType = "Sneakers",
+                    styleTag = StyleTag.CASUAL.id,
                     colorTag = "Ivory",
-                    brandTag = "Atelier Edit",
+                    brandTag = "Nasser Edit",
                     notes = "Low-top minimalist grain leather",
                     filePath = sneakers.filePath,
                     fileSizeBytes = sneakers.fileSizeBytes,
@@ -191,10 +198,17 @@ class AtelierRepository(
         imageStorage.deleteFileQuietly(photo.filePath)
     }
 
+    suspend fun renameBasePhoto(photoId: Long, newLabel: String) {
+        val clean = newLabel.trim().ifBlank { "My Photo" }
+        dao.renameBasePhoto(photoId, clean)
+    }
+
     suspend fun addWardrobeItemFromUri(
         uri: Uri,
         name: String,
         category: WardrobeCategory,
+        subType: String,
+        styleTag: StyleTag,
         colorTag: String,
         brandTag: String,
         notes: String,
@@ -208,8 +222,10 @@ class AtelierRepository(
         )
         dao.insertWardrobeItem(
             WardrobeItemEntity(
-                name = name.trim().ifBlank { category.shortLabel },
+                name = name.trim().ifBlank { subType.ifBlank { category.shortLabel } },
                 category = category.id,
+                subType = subType.trim(),
+                styleTag = if (styleTag == StyleTag.ALL) StyleTag.CASUAL.id else styleTag.id,
                 colorTag = colorTag.trim(),
                 brandTag = brandTag.trim(),
                 notes = notes.trim(),
@@ -224,6 +240,8 @@ class AtelierRepository(
         file: File,
         name: String,
         category: WardrobeCategory,
+        subType: String,
+        styleTag: StyleTag,
         colorTag: String,
         brandTag: String,
         notes: String,
@@ -237,8 +255,10 @@ class AtelierRepository(
         )
         dao.insertWardrobeItem(
             WardrobeItemEntity(
-                name = name.trim().ifBlank { category.shortLabel },
+                name = name.trim().ifBlank { subType.ifBlank { category.shortLabel } },
                 category = category.id,
+                subType = subType.trim(),
+                styleTag = if (styleTag == StyleTag.ALL) StyleTag.CASUAL.id else styleTag.id,
                 colorTag = colorTag.trim(),
                 brandTag = brandTag.trim(),
                 notes = notes.trim(),
@@ -349,12 +369,17 @@ class AtelierRepository(
         resultBitmap: Bitmap,
         basePhotoFilePath: String,
         items: List<WardrobeItemEntity>,
-        styleNote: OutfitStyleNote?
+        styleNote: OutfitStyleNote?,
+        includeWatermark: Boolean = true
     ): Long {
-        val saved = imageStorage.saveGeneratedLookBitmap(resultBitmap, jpegQuality = 90)
+        val saved = imageStorage.saveGeneratedLookBitmap(
+            bitmap = resultBitmap,
+            jpegQuality = 90,
+            includeWatermark = includeWatermark
+        )
         return dao.insertSavedLook(
             SavedLookEntity(
-                title = title.ifBlank { styleNote?.title ?: "Atelier Look" },
+                title = title.ifBlank { styleNote?.title ?: "Nasser Look" },
                 resultFilePath = saved.filePath,
                 basePhotoFilePath = basePhotoFilePath,
                 itemIdsCsv = items.joinToString(",") { it.id.toString() },
@@ -410,6 +435,9 @@ class AtelierRepository(
 
     suspend fun setFitPreference(fitPreference: FitPreference) =
         preferencesDataStore.setFitPreference(fitPreference)
+
+    suspend fun setIncludeWatermark(enabled: Boolean) =
+        preferencesDataStore.setIncludeWatermark(enabled)
 
     suspend fun getTotalStorageBytes(): Long = imageStorage.calculateTotalStorageBytes()
 

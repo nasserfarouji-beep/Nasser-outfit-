@@ -37,6 +37,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.data.model.GarmentTypeCatalog
+import com.example.data.model.StyleTag
 import com.example.data.model.WardrobeCategory
 import java.io.File
 
@@ -46,7 +48,15 @@ fun AddWardrobeItemSheet(
     previewUri: Uri? = null,
     previewFile: File? = null,
     initialCategory: WardrobeCategory,
-    onConfirm: (name: String, category: WardrobeCategory, color: String, brand: String, notes: String) -> Unit,
+    onConfirm: (
+        name: String,
+        category: WardrobeCategory,
+        subType: String,
+        styleTag: StyleTag,
+        color: String,
+        brand: String,
+        notes: String
+    ) -> Unit,
     onDismiss: () -> Unit
 ) {
     var name by remember { mutableStateOf("") }
@@ -55,6 +65,10 @@ fun AddWardrobeItemSheet(
             if (initialCategory == WardrobeCategory.ALL) WardrobeCategory.TOPS else initialCategory
         )
     }
+    var subType by remember(category) {
+        mutableStateOf(GarmentTypeCatalog.forCategory(category).firstOrNull().orEmpty())
+    }
+    var styleTag by remember { mutableStateOf(StyleTag.CASUAL) }
     var colorTag by remember { mutableStateOf("") }
     var brandTag by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
@@ -138,6 +152,62 @@ fun AddWardrobeItemSheet(
                 }
             }
 
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = "Item Type",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                GarmentTypeCatalog.forCategory(category).forEach { typeOption ->
+                    val selected = typeOption == subType
+                    FilterChip(
+                        selected = selected,
+                        onClick = { subType = typeOption },
+                        label = { Text(typeOption, style = MaterialTheme.typography.labelMedium) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.primary
+                        ),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("add_item_type_${typeOption.lowercase().replace(Regex("[^a-z0-9]+"), "_")}")
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = "Style Tag",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                StyleTag.assignableStyles.forEach { tag ->
+                    val selected = tag == styleTag
+                    FilterChip(
+                        selected = selected,
+                        onClick = { styleTag = tag },
+                        label = { Text(tag.label, style = MaterialTheme.typography.labelMedium) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("add_item_style_${tag.id}")
+                    )
+                }
+            }
+
             Spacer(modifier = Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -187,8 +257,10 @@ fun AddWardrobeItemSheet(
                 Button(
                     onClick = {
                         onConfirm(
-                            name.ifBlank { category.shortLabel },
+                            name.ifBlank { subType.ifBlank { category.shortLabel } },
                             category,
+                            subType,
+                            styleTag,
                             colorTag,
                             brandTag,
                             notes

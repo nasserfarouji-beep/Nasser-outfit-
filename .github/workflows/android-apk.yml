@@ -117,7 +117,7 @@ jobs:
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: atelier-ai-debug-apk
+          name: nasser-outfit-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
@@ -141,7 +141,7 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: atelier-ai-release-apk
+          name: nasser-outfit-release-apk
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: ignore
           retention-days: 14

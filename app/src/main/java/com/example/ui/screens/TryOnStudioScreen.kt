@@ -50,6 +50,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -83,6 +85,7 @@ import com.example.data.local.OutfitPresetEntity
 import com.example.data.local.WardrobeItemEntity
 import com.example.data.model.ActiveOutfitSelection
 import com.example.data.model.StyleNoteUiState
+import com.example.data.model.StyleTag
 import com.example.data.model.TryOnUiState
 import com.example.data.model.WardrobeCategory
 import com.example.ui.components.BeforeAfterSlider
@@ -100,12 +103,14 @@ fun TryOnStudioScreen(
     activeBasePhoto: BasePhotoEntity?,
     wardrobeItems: List<WardrobeItemEntity>,
     selectedOutfit: ActiveOutfitSelection,
+    selectedStyleTag: StyleTag = StyleTag.ALL,
     presets: List<OutfitPresetEntity>,
     tryOnState: TryOnUiState,
     styleNoteState: StyleNoteUiState,
     isOnline: Boolean,
     activeEngineLabel: String = "",
     onSelectBasePhoto: (BasePhotoEntity) -> Unit,
+    onSelectStyleTag: (StyleTag) -> Unit = {},
     onAddBasePhotoClick: () -> Unit,
     onAddWardrobeItemClick: (WardrobeCategory) -> Unit,
     onToggleItem: (WardrobeItemEntity) -> Unit,
@@ -287,7 +292,7 @@ fun TryOnStudioScreen(
                             }
                             Column {
                                 Text(
-                                    text = "ATELIER",
+                                    text = "NASSER OUTFIT",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -308,7 +313,7 @@ fun TryOnStudioScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (tryOnState is TryOnUiState.Success) {
-                            val title = tryOnState.styleNote?.title ?: "Atelier Look"
+                            val title = tryOnState.styleNote?.title ?: "Nasser Outfit Look"
                             GlassIconCircle(
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -652,6 +657,48 @@ fun TryOnStudioScreen(
                         }
                     }
                 }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Compact style filter strip for style-aware picking & Randomize
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    items(StyleTag.entries, key = { "studio_style_${it.id}" }) { tag ->
+                        val selected = tag == selectedStyleTag
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectStyleTag(tag)
+                            },
+                            label = {
+                                Text(
+                                    text = tag.label,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.primary,
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = MaterialTheme.colorScheme.outline,
+                                selectedBorderColor = MaterialTheme.colorScheme.primary
+                            ),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("studio_style_chip_${tag.id}")
+                        )
+                    }
+                }
             }
         }
 
@@ -724,9 +771,16 @@ fun TryOnStudioScreen(
 
     // Category Outfit Picker Sheet
     pickingCategory?.let { category ->
-        val categoryItems = wardrobeItems.filter {
+        val allCategoryItems = wardrobeItems.filter {
             WardrobeCategory.fromId(it.category) == category
         }
+        val matchingStyleItems = if (selectedStyleTag == StyleTag.ALL) {
+            allCategoryItems
+        } else {
+            allCategoryItems.filter { StyleTag.fromId(it.styleTag) == selectedStyleTag }
+        }
+        val showingFallback = selectedStyleTag != StyleTag.ALL && matchingStyleItems.isEmpty() && allCategoryItems.isNotEmpty()
+        val categoryItems = if (showingFallback) allCategoryItems else matchingStyleItems
         val activeIds = selectedOutfit.selectedItems.map { it.id }.toSet()
 
         ModalBottomSheet(
@@ -744,20 +798,21 @@ fun TryOnStudioScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(category.label, style = MaterialTheme.typography.headlineSmall)
                         Text(
-                            text = if (category.isMultiSelect) {
-                                "Select one or more pieces"
-                            } else {
-                                "Tap to wear or swap"
+                            text = when {
+                                showingFallback -> "No ${selectedStyleTag.label} pieces here — showing all ${category.label.lowercase()}"
+                                selectedStyleTag != StyleTag.ALL -> "${selectedStyleTag.label} · ${if (category.isMultiSelect) "select one or more" else "tap to wear or swap"}"
+                                category.isMultiSelect -> "Select one or more pieces"
+                                else -> "Tap to wear or swap"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Row {
-                        if (categoryItems.any { it.id in activeIds }) {
+                        if (allCategoryItems.any { it.id in activeIds }) {
                             TextButton(onClick = { onClearSlot(category) }) {
                                 Text("Clear")
                             }
@@ -799,6 +854,8 @@ fun TryOnStudioScreen(
                     ) {
                         items(categoryItems, key = { it.id }) { item ->
                             val isSelected = item.id in activeIds
+                            val styleLabel = StyleTag.fromId(item.styleTag).label
+                            val metaLine = if (item.subType.isNotBlank()) item.subType else styleLabel
                             Column(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(14.dp))
@@ -853,6 +910,13 @@ fun TryOnStudioScreen(
                                     text = item.name,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = metaLine,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )

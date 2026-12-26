@@ -5,7 +5,12 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
 import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
@@ -68,9 +73,62 @@ class ImageStorageManager(private val context: Context) {
 
     suspend fun saveGeneratedLookBitmap(
         bitmap: Bitmap,
-        jpegQuality: Int = 90
+        jpegQuality: Int = 90,
+        includeWatermark: Boolean = true
     ): SavedImageResult = withContext(Dispatchers.IO) {
-        writeBitmapToJpeg(bitmap, looksDir, jpegQuality)
+        if (includeWatermark) {
+            val watermarked = applyBrandWatermark(bitmap, "NASSER OUTFIT")
+            try {
+                writeBitmapToJpeg(watermarked, looksDir, jpegQuality)
+            } finally {
+                if (watermarked !== bitmap) watermarked.recycle()
+            }
+        } else {
+            writeBitmapToJpeg(bitmap, looksDir, jpegQuality)
+        }
+    }
+
+    internal fun applyBrandWatermark(source: Bitmap, label: String): Bitmap {
+        val output = source.copy(Bitmap.Config.ARGB_8888, true) ?: return source
+        val canvas = Canvas(output)
+        val width = output.width.toFloat()
+        val height = output.height.toFloat()
+        val textSize = (width * 0.026f).coerceIn(14f, 26f)
+
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(245, 245, 247)
+            this.textSize = textSize
+            letterSpacing = 0.08f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val textWidth = textPaint.measureText(label)
+        val padH = textSize * 0.9f
+        val padV = textSize * 0.52f
+        val margin = width * 0.036f
+        val pillRect = RectF(
+            width - margin - textWidth - padH * 2f,
+            height - margin - textSize - padV * 2f,
+            width - margin,
+            height - margin
+        )
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(185, 14, 14, 17)
+        }
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = (width * 0.0022f).coerceIn(1.5f, 3f)
+            color = Color.argb(200, 212, 175, 55)
+        }
+        val radius = pillRect.height() / 2f
+        canvas.drawRoundRect(pillRect, radius, radius, bgPaint)
+        canvas.drawRoundRect(pillRect, radius, radius, borderPaint)
+        canvas.drawText(
+            label,
+            pillRect.left + padH,
+            pillRect.centerY() + (textSize * 0.34f),
+            textPaint
+        )
+        return output
     }
 
     suspend fun saveTempTryOnBitmap(bitmap: Bitmap): SavedImageResult = withContext(Dispatchers.IO) {
@@ -142,7 +200,7 @@ class ImageStorageManager(private val context: Context) {
             val safeName = displayTitle
                 .replace(Regex("[^a-zA-Z0-9_-]"), "_")
                 .take(40)
-                .ifBlank { "atelier_look" }
+                .ifBlank { "nasser_outfit_look" }
             val filename = "${safeName}_${System.currentTimeMillis()}.jpg"
 
             runCatching {
@@ -153,7 +211,7 @@ class ImageStorageManager(private val context: Context) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         put(
                             MediaStore.Images.Media.RELATIVE_PATH,
-                            "${Environment.DIRECTORY_PICTURES}/AtelierAI"
+                            "${Environment.DIRECTORY_PICTURES}/NasserOutfit"
                         )
                         put(MediaStore.Images.Media.IS_PENDING, 1)
                     }
@@ -188,7 +246,7 @@ class ImageStorageManager(private val context: Context) {
             Intent(Intent.ACTION_SEND).apply {
                 type = "image/jpeg"
                 putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_TEXT, "$title — styled with Atelier AI")
+                putExtra(Intent.EXTRA_TEXT, "$title — styled with Nasser Outfit")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         }.onFailure {

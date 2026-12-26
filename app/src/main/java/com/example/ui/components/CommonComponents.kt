@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.local.WardrobeItemEntity
+import com.example.data.model.StyleTag
 import com.example.data.model.WardrobeCategory
 import com.example.ui.state.AtelierViewModel
 import kotlinx.coroutines.delay
@@ -366,6 +367,20 @@ fun WardrobeItemDetailSheet(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
                 }
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f),
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(12.dp)
+                ) {
+                    Text(
+                        text = StyleTag.fromId(item.styleTag).label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -377,6 +392,7 @@ fun WardrobeItemDetailSheet(
             Spacer(modifier = Modifier.height(6.dp))
 
             val metaParts = buildList {
+                if (item.subType.isNotBlank()) add(item.subType)
                 if (item.colorTag.isNotBlank()) add(item.colorTag)
                 if (item.brandTag.isNotBlank()) add(item.brandTag)
                 add(AtelierViewModel.formatKb(item.fileSizeBytes))

@@ -18,6 +18,8 @@ data class WardrobeItemEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     val category: String,
+    val subType: String = "",
+    val styleTag: String = "casual",
     val colorTag: String = "",
     val brandTag: String = "",
     val notes: String = "",

@@ -12,6 +12,7 @@ import com.example.data.ai.GarmentBitmapInput
 import com.example.data.ai.TryOnProvider
 import com.example.data.local.AtelierDatabase
 import com.example.data.local.BasePhotoEntity
+import com.example.data.local.ImageStorageManager
 import com.example.data.local.OutfitPresetEntity
 import com.example.data.local.WardrobeItemEntity
 import com.example.data.model.FitPreference
@@ -34,7 +35,7 @@ class ExampleRobolectricTest {
     fun `read string from context`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
-        assertEquals("Atelier AI", appName)
+        assertEquals("Nasser Outfit", appName)
     }
 
     @Test
@@ -96,6 +97,8 @@ class ExampleRobolectricTest {
                 WardrobeItemEntity(
                     name = "Cashmere Coat",
                     category = "tops",
+                    subType = "Coat",
+                    styleTag = "minimalist",
                     filePath = "/tmp/coat.jpg",
                     fileSizeBytes = 8000L
                 )
@@ -103,13 +106,30 @@ class ExampleRobolectricTest {
             dao.insertPreset(
                 OutfitPresetEntity(name = "Winter Edit", topId = topId)
             )
+            dao.renameBasePhoto(photoId, "Paris Daylight")
 
             assertTrue(photoId > 0)
-            assertEquals(1, dao.observeBasePhotos().first().size)
-            assertEquals("Cashmere Coat", dao.observeWardrobeItems().first().first().name)
+            assertEquals("Paris Daylight", dao.observeBasePhotos().first().first().label)
+            val savedItem = dao.observeWardrobeItems().first().first()
+            assertEquals("Cashmere Coat", savedItem.name)
+            assertEquals("Coat", savedItem.subType)
+            assertEquals("minimalist", savedItem.styleTag)
             assertEquals("Winter Edit", dao.observePresets().first().first().name)
         } finally {
             db.close()
         }
+    }
+
+    @Test
+    fun `brand watermark helper produces same-dimension bitmap copy`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val manager = ImageStorageManager(context)
+        val source = Bitmap.createBitmap(480, 640, Bitmap.Config.ARGB_8888)
+        val watermarked = manager.applyBrandWatermark(source, "NASSER OUTFIT")
+        assertEquals(source.width, watermarked.width)
+        assertEquals(source.height, watermarked.height)
+        assertTrue(watermarked !== source)
+        source.recycle()
+        watermarked.recycle()
     }
 }

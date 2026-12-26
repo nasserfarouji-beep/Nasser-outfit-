@@ -110,6 +110,7 @@ fun AtelierApp(viewModel: AtelierViewModel) {
     val wardrobeItems by viewModel.wardrobeItems.collectAsStateWithLifecycle()
     val selectedOutfit by viewModel.selectedOutfit.collectAsStateWithLifecycle()
     val selectedCategory by viewModel.selectedCategory.collectAsStateWithLifecycle()
+    val selectedStyleTag by viewModel.selectedStyleTag.collectAsStateWithLifecycle()
     val wardrobeSearch by viewModel.wardrobeSearch.collectAsStateWithLifecycle()
     val savedLooks by viewModel.savedLooks.collectAsStateWithLifecycle()
     val presets by viewModel.presets.collectAsStateWithLifecycle()
@@ -305,6 +306,7 @@ fun AtelierApp(viewModel: AtelierViewModel) {
                                 activeBasePhoto = activeBasePhoto,
                                 wardrobeItems = wardrobeItems,
                                 selectedOutfit = selectedOutfit,
+                                selectedStyleTag = selectedStyleTag,
                                 presets = presets,
                                 tryOnState = tryOnState,
                                 styleNoteState = styleNoteState,
@@ -314,6 +316,7 @@ fun AtelierApp(viewModel: AtelierViewModel) {
                                     else -> apiConfig.provider.displayName.uppercase()
                                 },
                                 onSelectBasePhoto = viewModel::selectBasePhoto,
+                                onSelectStyleTag = viewModel::selectStyleTag,
                                 onAddBasePhotoClick = {
                                     sourceSheetTarget = CaptureTarget.BASE_PHOTO to WardrobeCategory.ALL
                                 },
@@ -323,7 +326,7 @@ fun AtelierApp(viewModel: AtelierViewModel) {
                                 onToggleItem = viewModel::toggleWardrobeItem,
                                 onRemoveSelectedItem = viewModel::removeSelectedItem,
                                 onClearSlot = viewModel::clearOutfitSlot,
-                                onRandomize = viewModel::randomizeOutfit,
+                                onRandomize = { viewModel.randomizeOutfit() },
                                 onGenerateTryOn = viewModel::generateTryOn,
                                 onPreviewDemo = viewModel::previewInDemoMode,
                                 onResetTryOn = viewModel::clearTryOnResult,
@@ -340,9 +343,11 @@ fun AtelierApp(viewModel: AtelierViewModel) {
                             WardrobeScreen(
                                 items = wardrobeItems,
                                 selectedCategory = selectedCategory,
+                                selectedStyleTag = selectedStyleTag,
                                 searchQuery = wardrobeSearch,
                                 selectedOutfit = selectedOutfit,
                                 onSelectCategory = viewModel::selectCategory,
+                                onSelectStyleTag = viewModel::selectStyleTag,
                                 onSearchChange = viewModel::updateWardrobeSearch,
                                 onAddItemClick = { category ->
                                     sourceSheetTarget = CaptureTarget.WARDROBE_ITEM to category
@@ -381,10 +386,12 @@ fun AtelierApp(viewModel: AtelierViewModel) {
                                     sourceSheetTarget = CaptureTarget.BASE_PHOTO to WardrobeCategory.ALL
                                 },
                                 onSelectBasePhoto = viewModel::selectBasePhoto,
+                                onRenameBasePhoto = viewModel::renameBasePhoto,
                                 onDeleteBasePhoto = viewModel::deleteBasePhoto,
                                 onSelectFitPreference = viewModel::setFitPreference,
                                 onSelectMaxResolution = viewModel::setMaxImageSize,
                                 onSelectJpegQuality = viewModel::setJpegQuality,
+                                onToggleWatermark = viewModel::setIncludeWatermark,
                                 onSaveApiSettings = viewModel::saveApiSettings,
                                 onClearApiKey = viewModel::clearApiKey,
                                 onTestApiConnection = viewModel::testApiConnection,
@@ -483,13 +490,13 @@ fun AtelierApp(viewModel: AtelierViewModel) {
                     previewUri = media.uri,
                     previewFile = media.file,
                     initialCategory = media.category,
-                    onConfirm = { name, category, color, brand, notes ->
+                    onConfirm = { name, category, subType, styleTag, color, brand, notes ->
                         when {
                             media.file != null -> viewModel.addWardrobeItemFromFile(
-                                media.file, name, category, color, brand, notes
+                                media.file, name, category, subType, styleTag, color, brand, notes
                             )
                             media.uri != null -> viewModel.addWardrobeItemFromUri(
-                                media.uri, name, category, color, brand, notes
+                                media.uri, name, category, subType, styleTag, color, brand, notes
                             )
                         }
                         pendingMedia = null

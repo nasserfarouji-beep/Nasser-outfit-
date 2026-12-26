@@ -13,7 +13,7 @@ enum class WardrobeCategory(
     ALL("all", "All", "All"),
     TOPS("tops", "Tops", "Top"),
     BOTTOMS("bottoms", "Bottoms", "Bottom"),
-    OUTFITS("outfits", "Outfits", "Outfit"),
+    OUTFITS("outfits", "Full Outfits", "Outfit"),
     SHOES("shoes", "Shoes", "Shoes"),
     ACCESSORIES("accessories", "Accessories", "Accessory", isMultiSelect = true);
 
@@ -30,6 +30,99 @@ enum class WardrobeCategory(
             SHOES,
             ACCESSORIES
         )
+    }
+}
+
+enum class StyleTag(val id: String, val label: String) {
+    ALL("all_styles", "All Styles"),
+    STREETWEAR("streetwear", "Streetwear"),
+    CASUAL("casual", "Casual"),
+    SMART_FORMAL("smart_formal", "Smart / Formal"),
+    SPORTY("sporty_athleisure", "Sporty / Athleisure"),
+    VINTAGE("vintage_retro", "Vintage / Retro"),
+    MINIMALIST("minimalist", "Minimalist"),
+    URBAN_NIGHT("urban_night", "Urban / Night"),
+    TRADITIONAL("traditional_heritage", "Traditional / Heritage");
+
+    companion object {
+        fun fromId(id: String?): StyleTag =
+            entries.firstOrNull { it.id == id } ?: CASUAL
+
+        val assignableStyles: List<StyleTag> = entries.filter { it != ALL }
+    }
+}
+
+object GarmentTypeCatalog {
+    val tops = listOf(
+        "T-Shirt",
+        "Hoodie",
+        "Sweatshirt",
+        "Jacket",
+        "Coat",
+        "Blazer",
+        "Shirt",
+        "Sweater",
+        "Cardigan",
+        "Tank Top",
+        "Jersey",
+        "Traditional Piece"
+    )
+
+    val bottoms = listOf(
+        "Jeans",
+        "Cargo Pants",
+        "Trousers",
+        "Chinos",
+        "Shorts",
+        "Skirt"
+    )
+
+    val fullOutfits = listOf(
+        "Dress",
+        "Suit",
+        "Streetwear Set",
+        "Lounge / Sport Set",
+        "Traditional Set"
+    )
+
+    val shoes = listOf(
+        "Sneakers",
+        "Running / Athletic",
+        "Chelsea Boots",
+        "Combat Boots",
+        "Dress Boots",
+        "Loafers",
+        "Dress Shoes",
+        "Sandals",
+        "Slides",
+        "Heels / Flats"
+    )
+
+    val accessories = listOf(
+        "Sunglasses",
+        "Eyeglasses",
+        "Cap",
+        "Beanie",
+        "Bucket Hat",
+        "Watch",
+        "Necklace",
+        "Chain",
+        "Ring",
+        "Bracelet",
+        "Belt",
+        "Backpack",
+        "Crossbody / Shoulder Bag",
+        "Tote Bag",
+        "Scarf"
+    )
+
+    fun forCategory(category: WardrobeCategory): List<String> = when (category) {
+        WardrobeCategory.TOPS -> tops
+        WardrobeCategory.BOTTOMS -> bottoms
+        WardrobeCategory.OUTFITS -> fullOutfits
+        WardrobeCategory.SHOES -> shoes
+        WardrobeCategory.ACCESSORIES -> accessories
+        WardrobeCategory.ALL -> tops + bottoms + fullOutfits + shoes + accessories
     }
 }
 
@@ -54,7 +147,8 @@ data class UserPreferences(
     val activeBasePhotoId: Long = -1L,
     val maxImageSizePx: Int = 1024,
     val jpegQuality: Int = 84,
-    val fitPreference: FitPreference = FitPreference.TAILORED
+    val fitPreference: FitPreference = FitPreference.TAILORED,
+    val includeWatermark: Boolean = true
 )
 
 data class OutfitStyleNote(

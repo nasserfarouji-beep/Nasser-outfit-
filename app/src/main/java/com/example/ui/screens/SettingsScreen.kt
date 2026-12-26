@@ -30,18 +30,29 @@ import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PrivacyTip
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,15 +86,19 @@ fun SettingsScreen(
     isOnline: Boolean,
     onAddBasePhoto: () -> Unit,
     onSelectBasePhoto: (BasePhotoEntity) -> Unit,
+    onRenameBasePhoto: (BasePhotoEntity, String) -> Unit,
     onDeleteBasePhoto: (BasePhotoEntity) -> Unit,
     onSelectFitPreference: (FitPreference) -> Unit,
     onSelectMaxResolution: (Int) -> Unit,
     onSelectJpegQuality: (Int) -> Unit,
+    onToggleWatermark: (Boolean) -> Unit,
     onSaveApiSettings: (TryOnProvider, String, String, String) -> Unit,
     onClearApiKey: () -> Unit,
     onTestApiConnection: (TryOnProvider, String, String, String) -> Unit,
     onClearCache: () -> Unit
 ) {
+    var renamingPhoto by remember { mutableStateOf<BasePhotoEntity?>(null) }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -210,6 +225,27 @@ fun SettingsScreen(
                                             contentDescription = "Delete photo",
                                             tint = MaterialTheme.colorScheme.error,
                                             modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { renamingPhoto = photo },
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .testTag("settings_rename_photo_${photo.id}")
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(26.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.65f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Edit,
+                                            contentDescription = "Rename ${photo.label}",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(14.dp)
                                         )
                                     }
                                 }
@@ -411,6 +447,39 @@ fun SettingsScreen(
             }
         }
 
+        // Appearance & Branding
+        item {
+            SectionCard(title = "Branding & Export") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Nasser Outfit watermark",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Add a subtle gold-bordered Nasser Outfit tag on newly saved looks.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = preferences.includeWatermark,
+                        onCheckedChange = onToggleWatermark,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                            checkedTrackColor = MaterialTheme.colorScheme.primary
+                        ),
+                        modifier = Modifier.testTag("settings_watermark_switch")
+                    )
+                }
+            }
+        }
+
         // Storage & Privacy
         item {
             SectionCard(title = "Local Storage & Privacy") {
@@ -462,6 +531,47 @@ fun SettingsScreen(
         }
 
         item { Spacer(modifier = Modifier.height(16.dp)) }
+    }
+
+    renamingPhoto?.let { photo ->
+        var newLabel by remember(photo.id) { mutableStateOf(photo.label) }
+        AlertDialog(
+            onDismissRequest = { renamingPhoto = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("Rename Base Photo", style = MaterialTheme.typography.headlineSmall) },
+            text = {
+                OutlinedTextField(
+                    value = newLabel,
+                    onValueChange = { newLabel = it },
+                    label = { Text("Photo label") },
+                    placeholder = { Text("e.g., Studio Full Body") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("rename_photo_input")
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val trimmed = newLabel.trim()
+                        if (trimmed.isNotEmpty()) {
+                            onRenameBasePhoto(photo, trimmed)
+                        }
+                        renamingPhoto = null
+                    },
+                    enabled = newLabel.trim().isNotEmpty(),
+                    modifier = Modifier.testTag("confirm_rename_photo_button")
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renamingPhoto = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 

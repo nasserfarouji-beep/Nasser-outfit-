@@ -20,6 +20,7 @@ import com.example.data.model.ActiveOutfitSelection
 import com.example.data.model.ConnectionTestUiState
 import com.example.data.model.FitPreference
 import com.example.data.model.StyleNoteUiState
+import com.example.data.model.StyleTag
 import com.example.data.model.TryOnUiState
 import com.example.data.model.UserPreferences
 import com.example.data.model.WardrobeCategory
@@ -81,6 +82,9 @@ class AtelierViewModel(
     private val _selectedCategory = MutableStateFlow(WardrobeCategory.ALL)
     val selectedCategory: StateFlow<WardrobeCategory> = _selectedCategory.asStateFlow()
 
+    private val _selectedStyleTag = MutableStateFlow(StyleTag.ALL)
+    val selectedStyleTag: StateFlow<StyleTag> = _selectedStyleTag.asStateFlow()
+
     private val _wardrobeSearch = MutableStateFlow("")
     val wardrobeSearch: StateFlow<String> = _wardrobeSearch.asStateFlow()
 
@@ -135,6 +139,10 @@ class AtelierViewModel(
 
     fun selectCategory(category: WardrobeCategory) {
         _selectedCategory.value = category
+    }
+
+    fun selectStyleTag(styleTag: StyleTag) {
+        _selectedStyleTag.value = styleTag
     }
 
     fun updateWardrobeSearch(query: String) {
@@ -210,12 +218,20 @@ class AtelierViewModel(
         _styleNoteState.value = StyleNoteUiState.Idle
     }
 
-    fun randomizeOutfit() {
-        val items = wardrobeItems.value
-        if (items.isEmpty()) {
+    fun randomizeOutfit(styleTag: StyleTag = _selectedStyleTag.value) {
+        val allItems = wardrobeItems.value
+        if (allItems.isEmpty()) {
             emitMessage("Add items to your Wardrobe first.")
             return
         }
+        val filteredPool = if (styleTag == StyleTag.ALL) {
+            allItems
+        } else {
+            allItems.filter { StyleTag.fromId(it.styleTag) == styleTag }
+        }
+        val usedFallback = styleTag != StyleTag.ALL && filteredPool.isEmpty()
+        val items = if (filteredPool.isNotEmpty()) filteredPool else allItems
+
         val tops = items.filter { WardrobeCategory.fromId(it.category) == WardrobeCategory.TOPS }
         val bottoms = items.filter { WardrobeCategory.fromId(it.category) == WardrobeCategory.BOTTOMS }
         val outfits = items.filter { WardrobeCategory.fromId(it.category) == WardrobeCategory.OUTFITS }
@@ -247,7 +263,13 @@ class AtelierViewModel(
             )
         }
         _styleNoteState.value = StyleNoteUiState.Idle
-        emitMessage("Fresh outfit combo selected.")
+        emitMessage(
+            when {
+                usedFallback -> "No ${styleTag.label} pieces yet — randomized from All Styles."
+                styleTag != StyleTag.ALL -> "Randomized ${styleTag.label} outfit."
+                else -> "Fresh outfit combo selected."
+            }
+        )
     }
 
     fun clearTryOnResult() {
@@ -464,11 +486,12 @@ class AtelierViewModel(
         viewModelScope.launch {
             runCatching {
                 val id = repository.saveLook(
-                    title = current.styleNote?.title ?: "Styled Look",
+                    title = current.styleNote?.title ?: "Nasser Look",
                     resultBitmap = current.resultBitmap,
                     basePhotoFilePath = current.basePhoto.filePath,
                     items = current.outfitItems,
-                    styleNote = current.styleNote
+                    styleNote = current.styleNote,
+                    includeWatermark = preferences.value.includeWatermark
                 )
                 _tryOnState.value = current.copy(savedLookId = id)
                 refreshStorageSize()
@@ -484,7 +507,7 @@ class AtelierViewModel(
         viewModelScope.launch {
             val uri = repository.exportToGallery(filePath, title)
             if (uri != null) {
-                emitMessage("Saved to Pictures/AtelierAI in your Gallery.")
+                emitMessage("Saved to Pictures/NasserOutfit in your Gallery.")
             } else {
                 emitMessage("Could not export image to Gallery.")
             }
@@ -592,10 +615,20 @@ class AtelierViewModel(
         }
     }
 
+    fun renameBasePhoto(photo: BasePhotoEntity, newLabel: String) {
+        val clean = newLabel.trim().ifBlank { return }
+        viewModelScope.launch {
+            repository.renameBasePhoto(photo.id, clean)
+            emitMessage("Photo renamed to \"$clean\".")
+        }
+    }
+
     fun addWardrobeItemFromUri(
         uri: Uri,
         name: String,
         category: WardrobeCategory,
+        subType: String,
+        styleTag: StyleTag,
         colorTag: String,
         brandTag: String,
         notes: String
@@ -603,7 +636,7 @@ class AtelierViewModel(
         viewModelScope.launch {
             runCatching {
                 val saved = repository.addWardrobeItemFromUri(
-                    uri, name, category, colorTag, brandTag, notes, preferences.value
+                    uri, name, category, subType, styleTag, colorTag, brandTag, notes, preferences.value
                 )
                 refreshStorageSize()
                 emitMessage("Added to ${category.label} (${formatKb(saved.fileSizeBytes)}).")
@@ -618,6 +651,8 @@ class AtelierViewModel(
         file: File,
         name: String,
         category: WardrobeCategory,
+        subType: String,
+        styleTag: StyleTag,
         colorTag: String,
         brandTag: String,
         notes: String
@@ -625,7 +660,7 @@ class AtelierViewModel(
         viewModelScope.launch {
             runCatching {
                 val saved = repository.addWardrobeItemFromFile(
-                    file, name, category, colorTag, brandTag, notes, preferences.value
+                    file, name, category, subType, styleTag, colorTag, brandTag, notes, preferences.value
                 )
                 refreshStorageSize()
                 emitMessage("Added to ${category.label} (${formatKb(saved.fileSizeBytes)}).")
@@ -654,6 +689,10 @@ class AtelierViewModel(
 
     fun setFitPreference(fitPreference: FitPreference) {
         viewModelScope.launch { repository.setFitPreference(fitPreference) }
+    }
+
+    fun setIncludeWatermark(enabled: Boolean) {
+        viewModelScope.launch { repository.setIncludeWatermark(enabled) }
     }
 
     fun clearTempCache() {

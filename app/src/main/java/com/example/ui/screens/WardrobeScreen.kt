@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.local.WardrobeItemEntity
 import com.example.data.model.ActiveOutfitSelection
+import com.example.data.model.StyleTag
 import com.example.data.model.WardrobeCategory
 import com.example.ui.components.EditorialEmptyState
 import com.example.ui.components.WardrobeItemDetailSheet
@@ -68,9 +69,11 @@ import java.io.File
 fun WardrobeScreen(
     items: List<WardrobeItemEntity>,
     selectedCategory: WardrobeCategory,
+    selectedStyleTag: StyleTag,
     searchQuery: String,
     selectedOutfit: ActiveOutfitSelection,
     onSelectCategory: (WardrobeCategory) -> Unit,
+    onSelectStyleTag: (StyleTag) -> Unit,
     onSearchChange: (String) -> Unit,
     onAddItemClick: (WardrobeCategory) -> Unit,
     onToggleItemForTryOn: (WardrobeItemEntity) -> Unit,
@@ -83,17 +86,22 @@ fun WardrobeScreen(
         selectedOutfit.selectedItems.map { it.id }.toSet()
     }
 
-    val filteredItems by remember(items, selectedCategory, searchQuery) {
+    val filteredItems by remember(items, selectedCategory, selectedStyleTag, searchQuery) {
         derivedStateOf {
             items.filter { item ->
                 val matchesCat = selectedCategory == WardrobeCategory.ALL ||
                     WardrobeCategory.fromId(item.category) == selectedCategory
+                val itemStyle = StyleTag.fromId(item.styleTag)
+                val matchesStyle = selectedStyleTag == StyleTag.ALL || itemStyle == selectedStyleTag
                 val q = searchQuery.trim()
                 val matchesQuery = q.isEmpty() ||
                     item.name.contains(q, ignoreCase = true) ||
+                    item.subType.contains(q, ignoreCase = true) ||
+                    itemStyle.label.contains(q, ignoreCase = true) ||
                     item.colorTag.contains(q, ignoreCase = true) ||
-                    item.brandTag.contains(q, ignoreCase = true)
-                matchesCat && matchesQuery
+                    item.brandTag.contains(q, ignoreCase = true) ||
+                    item.notes.contains(q, ignoreCase = true)
+                matchesCat && matchesStyle && matchesQuery
             }
         }
     }
@@ -134,7 +142,7 @@ fun WardrobeScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = onSearchChange,
-                    placeholder = { Text("Search tops, colors, brands…") },
+                    placeholder = { Text("Search hoodies, sneakers, streetwear, colors…") },
                     leadingIcon = {
                         Icon(
                             Icons.Filled.Search,
@@ -228,6 +236,56 @@ fun WardrobeScreen(
                     }
                 }
 
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Curated Style Tag filter chips
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(StyleTag.entries) { tag ->
+                        val selected = tag == selectedStyleTag
+                        Surface(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectStyleTag(tag)
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                            },
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outline
+                                }
+                            ),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("wardrobe_style_${tag.id}")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            ) {
+                                Text(
+                                    text = tag.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(10.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline, thickness = 0.5.dp)
             }
@@ -240,13 +298,13 @@ fun WardrobeScreen(
                 }
                 EditorialEmptyState(
                     icon = Icons.Filled.Checkroom,
-                    title = if (searchQuery.isNotBlank()) {
+                    title = if (searchQuery.isNotBlank() || selectedStyleTag != StyleTag.ALL) {
                         "No Matching Pieces"
                     } else {
                         "No ${selectedCategory.label} Yet"
                     },
-                    subtitle = if (searchQuery.isNotBlank()) {
-                        "Try clearing your search or switch to another category."
+                    subtitle = if (searchQuery.isNotBlank() || selectedStyleTag != StyleTag.ALL) {
+                        "Try clearing filters or switching to All Styles."
                     } else {
                         "Tap + to photograph or import your first piece into ${selectedCategory.label}."
                     },
@@ -451,10 +509,12 @@ private fun WardrobeGridCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(2.dp))
+                val styleLabel = StyleTag.fromId(item.styleTag).label
                 val sub = listOfNotNull(
-                    item.colorTag.takeIf { it.isNotBlank() },
-                    item.brandTag.takeIf { it.isNotBlank() }
-                ).joinToString(" · ").ifBlank { if (item.isSample) "Studio starter" else "Personal piece" }
+                    item.subType.takeIf { it.isNotBlank() },
+                    styleLabel,
+                    item.colorTag.takeIf { it.isNotBlank() }
+                ).joinToString(" · ").ifBlank { if (item.isSample) "Starter piece" else "Personal piece" }
                 Text(
                     text = sub,
                     style = MaterialTheme.typography.bodySmall,

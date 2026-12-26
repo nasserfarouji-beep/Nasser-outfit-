@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.util.Base64
 import android.util.Log
 import com.example.data.model.FitPreference
+import com.example.data.model.StyleTag
 import com.example.data.model.WardrobeCategory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -178,7 +179,11 @@ class AiTryOnApiService(
         fitPreference: FitPreference
     ): JSONObject {
         val garmentCategory = mapCategoryHint(garments.first().item.category)
-        val description = garments.joinToString(", ") { it.item.name }
+        val description = garments.joinToString(", ") { g ->
+            val style = StyleTag.fromId(g.item.styleTag).label
+            val type = g.item.subType.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+            "${g.item.name}$type [$style]"
+        }
 
         return when (config.provider) {
             TryOnProvider.FASHN -> JSONObject().apply {
@@ -216,6 +221,8 @@ class AiTryOnApiService(
                         put(JSONObject().apply {
                             put("name", g.item.name)
                             put("category", mapCategoryHint(g.item.category))
+                            put("sub_type", g.item.subType)
+                            put("style_tag", g.item.styleTag)
                             put("image", bitmapToDataUri(g.bitmap))
                         })
                     }

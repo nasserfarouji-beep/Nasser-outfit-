@@ -3,6 +3,7 @@ package com.example.data.local
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -25,6 +26,7 @@ class UserPreferencesDataStore(private val context: Context) {
         val MAX_IMAGE_SIZE_PX = intPreferencesKey("max_image_size_px")
         val JPEG_QUALITY = intPreferencesKey("jpeg_quality")
         val FIT_PREFERENCE = stringPreferencesKey("fit_preference")
+        val INCLUDE_WATERMARK = booleanPreferencesKey("include_watermark")
     }
 
     val preferences: Flow<UserPreferences> = context.atelierDataStore.data
@@ -42,7 +44,8 @@ class UserPreferencesDataStore(private val context: Context) {
                 jpegQuality = (prefs[Keys.JPEG_QUALITY] ?: 84).coerceIn(60, 95),
                 fitPreference = FitPreference.fromId(
                     prefs[Keys.FIT_PREFERENCE] ?: FitPreference.TAILORED.id
-                )
+                ),
+                includeWatermark = prefs[Keys.INCLUDE_WATERMARK] ?: true
             )
         }
 
@@ -60,5 +63,9 @@ class UserPreferencesDataStore(private val context: Context) {
 
     suspend fun setFitPreference(fitPreference: FitPreference) {
         context.atelierDataStore.edit { it[Keys.FIT_PREFERENCE] = fitPreference.id }
+    }
+
+    suspend fun setIncludeWatermark(enabled: Boolean) {
+        context.atelierDataStore.edit { it[Keys.INCLUDE_WATERMARK] = enabled }
     }
 }

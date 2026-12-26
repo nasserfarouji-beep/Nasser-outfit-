@@ -10,6 +10,8 @@ import com.example.data.ai.VirtualTryOnService
 import com.example.data.local.WardrobeItemEntity
 import com.example.data.model.ActiveOutfitSelection
 import com.example.data.model.FitPreference
+import com.example.data.model.GarmentTypeCatalog
+import com.example.data.model.StyleTag
 import com.example.data.model.WardrobeCategory
 import com.example.ui.state.AtelierViewModel
 import org.junit.Assert.assertEquals
@@ -140,5 +142,23 @@ class AtelierLogicTest {
         assertEquals("1 KB", AtelierViewModel.formatKb(512L))
         assertEquals("2 KB", AtelierViewModel.formatKb(2048L))
         assertEquals("1.5 MB", AtelierViewModel.formatKb((1.5 * 1_048_576).toLong()))
+    }
+
+    @Test
+    fun `full outfits category, style tags, and garment catalogs match Nasser Outfit taxonomy`() {
+        assertEquals("Full Outfits", WardrobeCategory.OUTFITS.label)
+        assertEquals(9, StyleTag.entries.size)
+        assertEquals(8, StyleTag.assignableStyles.size)
+        assertFalse(StyleTag.assignableStyles.contains(StyleTag.ALL))
+        assertEquals(StyleTag.STREETWEAR, StyleTag.fromId("streetwear"))
+        assertEquals(StyleTag.TRADITIONAL, StyleTag.fromId("traditional_heritage"))
+        assertEquals(StyleTag.CASUAL, StyleTag.fromId("nonexistent_style"))
+
+        assertTrue(GarmentTypeCatalog.forCategory(WardrobeCategory.TOPS).contains("Hoodie"))
+        assertTrue(GarmentTypeCatalog.forCategory(WardrobeCategory.TOPS).contains("Traditional Piece"))
+        assertTrue(GarmentTypeCatalog.forCategory(WardrobeCategory.BOTTOMS).contains("Cargo Pants"))
+        assertTrue(GarmentTypeCatalog.forCategory(WardrobeCategory.OUTFITS).contains("Traditional Set"))
+        assertTrue(GarmentTypeCatalog.forCategory(WardrobeCategory.SHOES).contains("Chelsea Boots"))
+        assertTrue(GarmentTypeCatalog.forCategory(WardrobeCategory.ACCESSORIES).contains("Crossbody / Shoulder Bag"))
     }
 }

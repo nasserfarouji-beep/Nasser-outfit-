@@ -5,6 +5,7 @@ import android.util.Log
 import com.example.data.local.WardrobeItemEntity
 import com.example.data.model.FitPreference
 import com.example.data.model.OutfitStyleNote
+import com.example.data.model.StyleTag
 import com.example.data.model.WardrobeCategory
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -84,8 +85,10 @@ class VirtualTryOnService : VirtualTryOnEngine {
     ): Bitmap {
         val garmentSummaryLines = garments.mapIndexed { index, input ->
             val categoryLabel = WardrobeCategory.fromId(input.item.category).label
+            val typeDetail = input.item.subType.takeIf { it.isNotBlank() }?.let { " / $it" }.orEmpty()
+            val styleDetail = StyleTag.fromId(input.item.styleTag).label
             val colorDetail = input.item.colorTag.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
-            "Reference garment ${index + 1} [$categoryLabel]: ${input.item.name}$colorDetail."
+            "Reference garment ${index + 1} [$categoryLabel$typeDetail, $styleDetail]: ${input.item.name}$colorDetail."
         }.joinToString("\n")
 
         val prompt = content {
@@ -150,11 +153,13 @@ class VirtualTryOnService : VirtualTryOnEngine {
     ): OutfitStyleNote {
         val description = items.joinToString("; ") { item ->
             val cat = WardrobeCategory.fromId(item.category).label
+            val sub = item.subType.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+            val style = StyleTag.fromId(item.styleTag).label
             val color = item.colorTag.takeIf { it.isNotBlank() }?.let { ", $it" }.orEmpty()
-            "$cat: ${item.name}$color"
+            "$cat$sub [$style]: ${item.name}$color"
         }
         val prompt = """
-            You are a luxury personal stylist for Atelier AI. Review this outfit pairing and respond in JSON:
+            You are a personal fashion stylist for Nasser Outfit. Review this outfit pairing and respond in JSON:
             Pieces: $description
             Desired fit: ${fitPreference.label} (${fitPreference.promptHint})
         """.trimIndent()

@@ -1,6 +1,6 @@
 {
-  "name": "Atelier AI",
-  "description": "AI Virtual Stylist & Digital Wardrobe with native camera capture, smart outfit mixing, and virtual try-on.",
+  "name": "Nasser Outfit",
+  "description": "AI Virtual Try-On, outfit mixing, and digital wardrobe with all categories, item types, and style filters.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

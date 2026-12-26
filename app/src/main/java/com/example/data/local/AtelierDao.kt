@@ -22,6 +22,9 @@ interface AtelierDao {
     @Delete
     suspend fun deleteBasePhoto(photo: BasePhotoEntity)
 
+    @Query("UPDATE base_photos SET label = :newLabel WHERE id = :photoId")
+    suspend fun renameBasePhoto(photoId: Long, newLabel: String)
+
     // Wardrobe Items
     @Query("SELECT * FROM wardrobe_items ORDER BY createdAt DESC")
     fun observeWardrobeItems(): Flow<List<WardrobeItemEntity>>
