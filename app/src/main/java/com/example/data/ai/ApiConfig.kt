@@ -16,7 +16,7 @@ enum class TryOnProvider(
         defaultBaseUrl = "firebase://ai-logic",
         defaultModelId = "gemini-nano-banana-2.1",
         requiresApiKey = false,
-        description = "Keyless Gemini image editing secured by App Check."
+        description = "Optional keyless Gemini editing (requires google-services.json & App Check)."
     ),
     FASHN(
         id = "fashn",
@@ -61,7 +61,7 @@ enum class TryOnProvider(
 
     companion object {
         fun fromId(id: String?): TryOnProvider =
-            entries.firstOrNull { it.id == id } ?: FIREBASE_AI
+            entries.firstOrNull { it.id == id } ?: FASHN
     }
 }
 
@@ -70,14 +70,19 @@ data class ApiConfigSnapshot(
     val apiKey: String,
     val baseUrl: String,
     val modelId: String,
-    val keySourceLabel: String
+    val keySourceLabel: String,
+    val firebaseAvailable: Boolean = true
 ) {
     val hasValidRestKey: Boolean
         get() = apiKey.isNotBlank() && !apiKey.startsWith("MY_")
 
+    val isFirebaseMissingFallback: Boolean
+        get() = provider == TryOnProvider.FIREBASE_AI && !firebaseAvailable
+
     val isUsingDemoFallback: Boolean
         get() = provider == TryOnProvider.DEMO_MODE ||
-            (provider.requiresApiKey && !hasValidRestKey)
+            (provider.requiresApiKey && !hasValidRestKey) ||
+            isFirebaseMissingFallback
 
     fun maskedKey(): String = when {
         apiKey.isBlank() -> "Not set"
@@ -116,21 +121,23 @@ object ApiConfig {
         savedProvider: TryOnProvider?,
         savedEncryptedKey: String,
         savedBaseUrl: String,
-        savedModelId: String
+        savedModelId: String,
+        firebaseAvailable: Boolean = true
     ): ApiConfigSnapshot {
         val provider = savedProvider ?: when {
             buildConfigApiKey.isNotBlank() && buildConfigBaseUrl.contains("fashn", true) -> TryOnProvider.FASHN
             buildConfigApiKey.isNotBlank() && buildConfigBaseUrl.contains("fal.", true) -> TryOnProvider.FAL_AI
             buildConfigApiKey.isNotBlank() && buildConfigBaseUrl.contains("replicate", true) -> TryOnProvider.REPLICATE
             buildConfigApiKey.isNotBlank() && buildConfigBaseUrl.isNotBlank() -> TryOnProvider.CUSTOM_REST
-            else -> TryOnProvider.FIREBASE_AI
+            else -> TryOnProvider.FASHN
         }
 
         val resolvedKey = savedEncryptedKey.ifBlank { buildConfigApiKey }
         val keySource = when {
             savedEncryptedKey.isNotBlank() -> "Saved in Encrypted Storage"
             buildConfigApiKey.isNotBlank() -> "BuildConfig (.env)"
-            provider == TryOnProvider.FIREBASE_AI -> "App Check (Keyless)"
+            provider == TryOnProvider.FIREBASE_AI && firebaseAvailable -> "App Check (Keyless)"
+            provider == TryOnProvider.FIREBASE_AI -> "Firebase Not Configured (Demo Fallback)"
             else -> "Not configured (Demo Fallback)"
         }
 
@@ -146,7 +153,8 @@ object ApiConfig {
             apiKey = resolvedKey,
             baseUrl = resolvedUrl,
             modelId = resolvedModel,
-            keySourceLabel = keySource
+            keySourceLabel = keySource,
+            firebaseAvailable = firebaseAvailable
         )
     }
 }

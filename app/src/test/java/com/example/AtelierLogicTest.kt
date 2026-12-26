@@ -22,16 +22,17 @@ import org.junit.Test
 class AtelierLogicTest {
 
     @Test
-    fun `api config defaults to keyless Firebase AI when no overrides are set`() {
+    fun `api config defaults to REST with demo fallback when no overrides are set`() {
         val snapshot = ApiConfig.resolve(
             savedProvider = null,
             savedEncryptedKey = "",
             savedBaseUrl = "",
             savedModelId = ""
         )
-        assertEquals(TryOnProvider.FIREBASE_AI, snapshot.provider)
-        assertFalse(snapshot.isUsingDemoFallback)
-        assertEquals("App Check (Keyless)", snapshot.keySourceLabel)
+        assertEquals(TryOnProvider.FASHN, snapshot.provider)
+        assertTrue(snapshot.isUsingDemoFallback)
+        assertFalse(snapshot.isFirebaseMissingFallback)
+        assertEquals("Not configured (Demo Fallback)", snapshot.keySourceLabel)
     }
 
     @Test
@@ -160,5 +161,223 @@ class AtelierLogicTest {
         assertTrue(GarmentTypeCatalog.forCategory(WardrobeCategory.OUTFITS).contains("Traditional Set"))
         assertTrue(GarmentTypeCatalog.forCategory(WardrobeCategory.SHOES).contains("Chelsea Boots"))
         assertTrue(GarmentTypeCatalog.forCategory(WardrobeCategory.ACCESSORIES).contains("Crossbody / Shoulder Bag"))
+    }
+
+    @Test
+    fun `missing firebase config routes cleanly to demo fallback without breaking REST mode`() {
+        val router = TryOnServiceRouter(firebaseService = VirtualTryOnService())
+
+        val firebaseMissing = ApiConfig.resolve(
+            savedProvider = TryOnProvider.FIREBASE_AI,
+            savedEncryptedKey = "",
+            savedBaseUrl = "",
+            savedModelId = "",
+            firebaseAvailable = false
+        )
+        assertTrue(firebaseMissing.isFirebaseMissingFallback)
+        assertTrue(firebaseMissing.isUsingDemoFallback)
+        assertTrue(router.resolve(firebaseMissing) is DemoModeTryOnService)
+
+        val restWithKey = ApiConfig.resolve(
+            savedProvider = TryOnProvider.FASHN,
+            savedEncryptedKey = "live-rest-key",
+            savedBaseUrl = "",
+            savedModelId = "",
+            firebaseAvailable = false
+        )
+        assertFalse(restWithKey.isFirebaseMissingFallback)
+        assertFalse(restWithKey.isUsingDemoFallback)
+        assertTrue(router.resolve(restWithKey) is AiTryOnApiService)
+    }
+
+    @Test
+    fun `web image url validation enforces public https and blocks unsafe hosts`() {
+        val valid = com.example.data.web.WebImageImporter.validateImageUrl("https://images.example.com/jacket.jpg")
+        assertTrue(valid is com.example.data.web.UrlValidationResult.Valid)
+
+        listOf(
+            "",
+            "not-a-url",
+            "http://images.example.com/jacket.jpg",
+            "file:///sdcard/photo.jpg",
+            "javascript:alert(1)",
+            "https://localhost/a.png",
+            "https://127.0.0.1/a.png",
+            "https://10.0.2.2/a.png",
+            "https://192.168.1.5/a.png",
+            "https://169.254.169.254/latest/meta-data",
+            "https://172.16.0.10/img.webp"
+        ).forEach { badUrl ->
+            assertTrue(
+                "Expected URL to be blocked: $badUrl",
+                com.example.data.web.WebImageImporter.validateImageUrl(badUrl) is com.example.data.web.UrlValidationResult.Invalid
+            )
+        }
+    }
+
+    @Test
+    fun `web catalog filtering and category style inference cover all quick chips`() {
+        val importer = com.example.data.web.WebImageImporter()
+
+        assertTrue(importer.filterCuratedCatalog("Black Hoodie").any { it.title.contains("Hoodie", ignoreCase = true) })
+        assertTrue(importer.filterCuratedCatalog("White Sneakers").any { it.title.contains("Sneakers", ignoreCase = true) })
+        assertTrue(importer.filterCuratedCatalog("Sunglasses").any { it.title.contains("Sunglasses", ignoreCase = true) })
+        assertTrue(importer.filterCuratedCatalog("Jacket").any { it.title.contains("Jacket", ignoreCase = true) })
+        assertTrue(importer.filterCuratedCatalog("Watch").any { it.title.contains("Watch", ignoreCase = true) })
+        assertTrue(importer.filterCuratedCatalog("Streetwear Outfit").any { it.suggestedCategory == WardrobeCategory.OUTFITS })
+
+        assertEquals(WardrobeCategory.SHOES, com.example.data.web.WebImageImporter.inferCategory("white running sneakers"))
+        assertEquals(WardrobeCategory.ACCESSORIES, com.example.data.web.WebImageImporter.inferCategory("gold chronograph watch"))
+        assertEquals(WardrobeCategory.OUTFITS, com.example.data.web.WebImageImporter.inferCategory("streetwear outfit set"))
+        assertEquals(StyleTag.STREETWEAR, com.example.data.web.WebImageImporter.inferStyle("oversized black hoodie"))
+    }
+
+    @Test
+    fun `bulk import matcher detects duplicates by url, catalog id, and name-category`() {
+        val urlItem = com.example.data.web.WebCatalogItem(
+            id = "web_1",
+            title = "Black Bomber",
+            subtitle = "Web",
+            imageUrl = "https://cdn.example.com/Bomber.JPG",
+            sourceLabel = "Web",
+            suggestedCategory = WardrobeCategory.TOPS,
+            suggestedSubType = "Jacket",
+            suggestedStyleTag = StyleTag.STREETWEAR
+        )
+        val existing = listOf(
+            WardrobeItemEntity(
+                id = 10L,
+                name = "Saved Jacket",
+                category = "tops",
+                notes = "Favorite piece | source:https://cdn.example.com/bomber.jpg",
+                filePath = "/tmp/j.jpg",
+                fileSizeBytes = 100L
+            ),
+            WardrobeItemEntity(
+                id = 11L,
+                name = "White Leather Sneakers",
+                category = "shoes",
+                filePath = "/tmp/s.jpg",
+                fileSizeBytes = 100L
+            )
+        )
+        val keys = com.example.data.web.BulkImportMatcher.buildExistingSourceKeys(existing)
+        assertTrue(com.example.data.web.BulkImportMatcher.isDuplicate(urlItem, keys))
+
+        val sameNameItem = urlItem.copy(
+            id = "web_2",
+            title = "white leather sneakers",
+            imageUrl = "https://cdn.example.com/other.jpg",
+            suggestedCategory = WardrobeCategory.SHOES
+        )
+        assertTrue(com.example.data.web.BulkImportMatcher.isDuplicate(sameNameItem, keys))
+
+        val brandNew = urlItem.copy(
+            id = "web_3",
+            title = "Navy Trench Coat",
+            imageUrl = "https://cdn.example.com/trench.jpg"
+        )
+        assertFalse(com.example.data.web.BulkImportMatcher.isDuplicate(brandNew, keys))
+
+        val taggedNotes = com.example.data.web.BulkImportMatcher.sourceTagForNotes(brandNew, "Warm cotton")
+        assertEquals("Warm cotton | source:https://cdn.example.com/trench.jpg", taggedNotes)
+        assertEquals(taggedNotes, com.example.data.web.BulkImportMatcher.sourceTagForNotes(brandNew, taggedNotes))
+    }
+
+    @Test
+    fun `bulk import matcher filters wardrobe sections and formats summary messages`() {
+        val pool = com.example.data.web.WebImageImporter.CURATED_FALLBACK_ITEMS
+        assertTrue(
+            com.example.data.web.BulkImportMatcher.filterForWardrobeSection(
+                pool, WardrobeCategory.ALL, StyleTag.ALL
+            ).isEmpty()
+        )
+        val topsOnly = com.example.data.web.BulkImportMatcher.filterForWardrobeSection(
+            pool, WardrobeCategory.TOPS, StyleTag.ALL
+        )
+        assertTrue(topsOnly.isNotEmpty() && topsOnly.all { it.suggestedCategory == WardrobeCategory.TOPS })
+
+        val streetwearOnly = com.example.data.web.BulkImportMatcher.filterForWardrobeSection(
+            pool, WardrobeCategory.ALL, StyleTag.STREETWEAR
+        )
+        assertTrue(streetwearOnly.isNotEmpty() && streetwearOnly.all { it.suggestedStyleTag == StyleTag.STREETWEAR })
+
+        val untagged = pool.first().copy(
+            suggestedCategory = WardrobeCategory.ALL,
+            suggestedStyleTag = StyleTag.ALL
+        )
+        assertEquals(
+            WardrobeCategory.SHOES,
+            com.example.data.web.BulkImportMatcher.resolveCategory(untagged, WardrobeCategory.SHOES)
+        )
+        assertEquals(
+            StyleTag.VINTAGE,
+            com.example.data.web.BulkImportMatcher.resolveStyleTag(untagged, StyleTag.VINTAGE)
+        )
+
+        val finished = com.example.data.web.BulkImportUiState.Finished(
+            sectionLabel = "Tops",
+            total = 12,
+            imported = 8,
+            skipped = 2,
+            failed = 2,
+            cancelled = false
+        )
+        assertEquals("Imported 8 of 12 items; 2 skipped (already saved); 2 failed", finished.summaryMessage())
+
+        val cancelled = finished.copy(imported = 4, skipped = 0, failed = 0, cancelled = true)
+        assertEquals("Cancelled — imported 4 of 12 items", cancelled.summaryMessage())
+    }
+
+    @Test
+    fun `bulk selection state supports multi-select, select all, empty lists, pruning, and clean exit`() {
+        val pool = com.example.data.web.WebImageImporter.CURATED_FALLBACK_ITEMS.take(3)
+        val keys = pool.map { com.example.data.web.BulkImportMatcher.sourceKeyFor(it) }
+
+        val initial = com.example.data.web.BulkSelectionState()
+        assertFalse(initial.isSelectionMode)
+        assertEquals(0, initial.selectedCount)
+        assertFalse(initial.isAllSelected(keys))
+        assertFalse(initial.isAllSelected(emptyList()))
+
+        // Long-press enters selection mode with the pressed item checked
+        val entered = initial.enterWith(keys[0])
+        assertTrue(entered.isSelectionMode)
+        assertEquals(1, entered.selectedCount)
+        assertEquals(listOf(pool[0]), entered.filterSelected(pool))
+
+        // Tapping toggles check on/off safely (including rapid double toggle)
+        val toggledOn = entered.toggleItem(keys[2])
+        assertEquals(2, toggledOn.selectedCount)
+        val toggledOff = toggledOn.toggleItem(keys[2])
+        assertEquals(1, toggledOff.selectedCount)
+        assertEquals(setOf(keys[0]), toggledOff.selectedKeys)
+
+        // Select All / Deselect All toggle
+        val allSelected = toggledOff.toggleSelectAll(keys)
+        assertTrue(allSelected.isSelectionMode)
+        assertTrue(allSelected.isAllSelected(keys))
+        assertEquals(3, allSelected.selectedCount)
+        assertEquals(pool, allSelected.filterSelected(pool))
+
+        val deselected = allSelected.toggleSelectAll(keys)
+        assertTrue(deselected.isSelectionMode)
+        assertEquals(0, deselected.selectedCount)
+        assertFalse(deselected.isAllSelected(keys))
+
+        // Filter change prunes stale keys without crashing
+        val pruned = allSelected.pruneTo(listOf(keys[1]))
+        assertEquals(setOf(keys[1]), pruned.selectedKeys)
+        assertTrue(pruned.isAllSelected(listOf(keys[1])))
+
+        // Empty list safety
+        assertEquals(com.example.data.web.BulkSelectionState(), allSelected.pruneTo(emptyList()))
+        assertEquals(com.example.data.web.BulkSelectionState(), entered.selectAll(emptyList()))
+        assertEquals(com.example.data.web.BulkSelectionState(), entered.toggleSelectAll(emptyList()))
+
+        // Toggle mode off and explicit exit clear state completely
+        assertEquals(com.example.data.web.BulkSelectionState(), entered.toggleSelectionMode())
+        assertTrue(initial.toggleSelectionMode().isSelectionMode)
+        assertEquals(com.example.data.web.BulkSelectionState(), allSelected.exit())
     }
 }

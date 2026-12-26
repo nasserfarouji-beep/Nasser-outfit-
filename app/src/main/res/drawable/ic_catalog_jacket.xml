@@ -1,0 +1,24 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="380dp"
+    android:viewportWidth="320"
+    android:viewportHeight="380">
+    <path android:fillColor="#16161B" android:pathData="M0,0h320v380h-320z"/>
+    <path android:fillColor="#1F1F27" android:pathData="M160,190m-126,0a126,126 0,1 1,252 0a126,126 0,1 1,-252 0"/>
+    <path android:fillColor="#00000000" android:strokeColor="#33D4AF37" android:strokeWidth="1.5"
+        android:pathData="M160,190m-116,0a116,116 0,1 1,232 0a116,116 0,1 1,-232 0"/>
+    <!-- Leather Moto Jacket body -->
+    <path android:fillColor="#101014" android:strokeColor="#484855" android:strokeWidth="2.5"
+        android:pathData="M118,78 L202,78 L256,122 L274,254 L234,260 L214,168 L210,304 L110,304 L106,168 L86,260 L46,254 L64,122 Z"/>
+    <!-- Wide moto lapels -->
+    <path android:fillColor="#1B1B22" android:strokeColor="#5A5A68" android:strokeWidth="2"
+        android:pathData="M118,78 L156,162 L106,142 Z M202,78 L164,162 L214,142 Z"/>
+    <!-- Diagonal gold zipper & belt buckle -->
+    <path android:strokeColor="#D4AF37" android:strokeWidth="2.5" android:fillColor="#00000000"
+        android:pathData="M174,146 L146,294 M192,196 L204,228 M120,224 L142,224"/>
+    <!-- Waist belt -->
+    <path android:fillColor="#08080B" android:strokeColor="#484855" android:strokeWidth="1.5"
+        android:pathData="M110,280 L210,280 L210,298 L110,298 Z"/>
+    <path android:fillColor="#00000000" android:strokeColor="#D4AF37" android:strokeWidth="2.5"
+        android:pathData="M148,280 L172,280 L172,298 L148,298 Z"/>
+</vector>

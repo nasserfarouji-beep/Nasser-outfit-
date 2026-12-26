@@ -75,19 +75,55 @@ class AiTryOnApiService(
                 message = "Invalid API endpoint URL. Use a valid https:// URL in Settings → API Settings."
             )
         }
+        if (garments.isEmpty()) {
+            throw TryOnApiException(message = "Select at least one garment item first.")
+        }
 
-        val modelB64 = bitmapToDataUri(basePhotoBitmap)
-        val primaryGarment = garments.firstOrNull()
-            ?: throw TryOnApiException(message = "Select at least one garment item first.")
-        val garmentB64 = bitmapToDataUri(primaryGarment.bitmap)
+        // Custom REST endpoints receive the base photo plus ALL selected garments in one request.
+        if (config.provider == TryOnProvider.CUSTOM_REST) {
+            val modelB64 = bitmapToDataUri(basePhotoBitmap)
+            val primaryGarmentB64 = bitmapToDataUri(garments.first().bitmap)
+            val payloadJson = buildPayloadForProvider(
+                modelDataUri = modelB64,
+                garmentDataUri = primaryGarmentB64,
+                garments = garments,
+                fitPreference = fitPreference
+            )
+            return@withContext executeTryOnRequest(endpoint, payloadJson)
+        }
 
-        val payloadJson = buildPayloadForProvider(
-            modelDataUri = modelB64,
-            garmentDataUri = garmentB64,
-            garments = garments,
-            fitPreference = fitPreference
-        )
+        // Single-garment REST providers (FASHN, fal.ai, Replicate): compose every selected item sequentially
+        // so tops, bottoms, shoes, and accessories are all sent as <=1024px JPEG base64 images.
+        var workingBitmap = basePhotoBitmap
+        var ownsWorkingBitmap = false
+        try {
+            garments.forEach { garment ->
+                currentCoroutineContext().ensureActive()
+                val modelB64 = bitmapToDataUri(workingBitmap)
+                val garmentB64 = bitmapToDataUri(garment.bitmap)
+                val payloadJson = buildPayloadForProvider(
+                    modelDataUri = modelB64,
+                    garmentDataUri = garmentB64,
+                    garments = listOf(garment),
+                    fitPreference = fitPreference
+                )
+                val nextBitmap = executeTryOnRequest(endpoint, payloadJson)
+                if (ownsWorkingBitmap && workingBitmap !== nextBitmap && !workingBitmap.isRecycled) {
+                    workingBitmap.recycle()
+                }
+                workingBitmap = nextBitmap
+                ownsWorkingBitmap = true
+            }
+            workingBitmap
+        } catch (e: Exception) {
+            if (ownsWorkingBitmap && !workingBitmap.isRecycled) {
+                workingBitmap.recycle()
+            }
+            throw e
+        }
+    }
 
+    private suspend fun executeTryOnRequest(endpoint: String, payloadJson: JSONObject): Bitmap {
         val requestBuilder = Request.Builder()
             .url(endpoint)
             .applyAuthHeader(config)
@@ -100,7 +136,7 @@ class AiTryOnApiService(
         }
 
         val responseBody = executeWithErrorHandling(client, requestBuilder.build())
-        resolveBitmapOrPollAsync(responseBody)
+        return resolveBitmapOrPollAsync(responseBody)
     }
 
     override suspend fun testConnection(): ConnectionTestResult = withContext(Dispatchers.IO) {
@@ -172,6 +208,20 @@ class AiTryOnApiService(
         }
     }
 
+    internal fun buildInstructionPrompt(
+        garments: List<GarmentBitmapInput>,
+        fitPreference: FitPreference
+    ): String {
+        val itemDescriptions = garments.joinToString("; ") { g ->
+            val categoryLabel = WardrobeCategory.fromId(g.item.category).shortLabel
+            val style = StyleTag.fromId(g.item.styleTag).label
+            val type = g.item.subType.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+            val color = g.item.colorTag.takeIf { it.isNotBlank() }?.let { ", color: $it" }.orEmpty()
+            "$categoryLabel: ${g.item.name}$type [$style$color]"
+        }
+        return "Virtual try-on edit. Preserve the person's exact face, facial features, hair, skin tone, body proportions, pose, hands, camera framing, and original background lighting. Replace ONLY the selected items with the provided garment reference images: $itemDescriptions. Fit guidance: ${fitPreference.promptHint}. Output one crisp, photorealistic editorial image with natural fabric drape, seams, and consistent shadows."
+    }
+
     internal fun buildPayloadForProvider(
         modelDataUri: String,
         garmentDataUri: String,
@@ -179,11 +229,7 @@ class AiTryOnApiService(
         fitPreference: FitPreference
     ): JSONObject {
         val garmentCategory = mapCategoryHint(garments.first().item.category)
-        val description = garments.joinToString(", ") { g ->
-            val style = StyleTag.fromId(g.item.styleTag).label
-            val type = g.item.subType.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
-            "${g.item.name}$type [$style]"
-        }
+        val instructionPrompt = buildInstructionPrompt(garments, fitPreference)
 
         return when (config.provider) {
             TryOnProvider.FASHN -> JSONObject().apply {
@@ -198,7 +244,7 @@ class AiTryOnApiService(
             TryOnProvider.FAL_AI -> JSONObject().apply {
                 put("human_image_url", modelDataUri)
                 put("garment_image_url", garmentDataUri)
-                put("description", "$description. ${fitPreference.promptHint}")
+                put("description", instructionPrompt)
             }
 
             TryOnProvider.REPLICATE -> JSONObject().apply {
@@ -206,13 +252,15 @@ class AiTryOnApiService(
                 put("input", JSONObject().apply {
                     put("human_img", modelDataUri)
                     put("garm_img", garmentDataUri)
-                    put("garment_des", "$description. ${fitPreference.promptHint}")
+                    put("garment_des", instructionPrompt)
                     put("category", garmentCategory)
                 })
             }
 
             else -> JSONObject().apply {
                 put("model", config.modelId)
+                put("prompt", instructionPrompt)
+                put("instruction", instructionPrompt)
                 put("person_image", modelDataUri)
                 put("garment_image", garmentDataUri)
                 put("fit_preference", fitPreference.id)
@@ -223,6 +271,7 @@ class AiTryOnApiService(
                             put("category", mapCategoryHint(g.item.category))
                             put("sub_type", g.item.subType)
                             put("style_tag", g.item.styleTag)
+                            put("color_tag", g.item.colorTag)
                             put("image", bitmapToDataUri(g.bitmap))
                         })
                     }
@@ -239,6 +288,16 @@ class AiTryOnApiService(
 
         extractDirectBitmap(json)?.let { return it }
 
+        // Surface explicit provider error payload if present
+        val errorMsg = json.optString("error").ifBlank {
+            json.optJSONObject("error")?.optString("message").orEmpty()
+        }.ifBlank {
+            json.optString("detail")
+        }
+        if (errorMsg.isNotBlank()) {
+            throw TryOnApiException(message = "$providerName error: $errorMsg")
+        }
+
         // Handle async queued jobs for FASHN & Replicate (or custom endpoints returning status URLs)
         val pollUrl = resolvePollUrl(json)
         if (pollUrl != null) {
@@ -253,33 +312,45 @@ class AiTryOnApiService(
         }
 
         throw TryOnApiException(
-            message = "No image field found in $providerName response. Expected image_base64, image.url, or output[0]."
+            message = "No image field found in $providerName response. Expected image_base64, b64_json, image.url, or output[0]."
         )
     }
 
-    private fun extractDirectBitmap(json: JSONObject): Bitmap? {
-        // Check direct base64 fields first
-        val base64Candidate = json.optString("image_base64").ifBlank {
-            json.optString("output_image")
-        }.ifBlank {
-            json.optString("result")
-        }
-        if (base64Candidate.isNotBlank() && !base64Candidate.startsWith("http")) {
-            val cleanB64 = base64Candidate.substringAfter("base64,", base64Candidate)
+    internal fun extractDirectBitmap(json: JSONObject): Bitmap? {
+        // 1. Check direct & nested base64 fields (standard REST, OpenAI-style, and Gemini REST proxy formats)
+        val base64Candidate = listOf(
+            json.optString("image_base64"),
+            json.optString("output_base64"),
+            json.optString("output_image"),
+            json.optString("result"),
+            json.optString("b64_json"),
+            json.optString("data").takeUnless { it.startsWith("{") || it.startsWith("[") }.orEmpty(),
+            json.optString("image").takeUnless { it.startsWith("{") || it.startsWith("http") }.orEmpty(),
+            json.optJSONArray("images")?.optJSONObject(0)?.optString("b64_json").orEmpty(),
+            extractGeminiInlineBase64(json)
+        ).firstOrNull { candidate ->
+            candidate.isNotBlank() &&
+                !candidate.startsWith("http://") &&
+                !candidate.startsWith("https://") &&
+                candidate != "null"
+        }.orEmpty()
+
+        if (base64Candidate.isNotBlank()) {
+            val cleanB64 = base64Candidate.substringAfter("base64,", base64Candidate).trim()
             val bytes = runCatching { Base64.decode(cleanB64, Base64.DEFAULT) }.getOrNull()
                 ?: throw TryOnApiException(message = "Malformed base64 image returned by $providerName.")
             return decodeSafeBitmap(bytes)
                 ?: throw TryOnApiException(message = "Could not decode image returned by $providerName.")
         }
 
-        // Check common URL fields across FASHN, fal.ai, Replicate & custom endpoints
+        // 2. Check common URL fields across FASHN, fal.ai, Replicate & custom endpoints
+        val imageString = json.optString("image")
+        val outputString = json.optString("output")
         val urlCandidate = json.optJSONObject("image")?.optString("url").orEmpty()
+            .ifBlank { if (imageString.startsWith("http")) imageString else "" }
             .ifBlank { json.optJSONArray("images")?.optJSONObject(0)?.optString("url").orEmpty() }
             .ifBlank { json.optJSONArray("output")?.optString(0).orEmpty() }
-            .ifBlank {
-                val outputStr = json.optString("output")
-                if (outputStr.startsWith("http")) outputStr else ""
-            }
+            .ifBlank { if (outputString.startsWith("http")) outputString else "" }
             .ifBlank { json.optString("output_url") }
             .ifBlank { json.optString("url") }
 
@@ -290,6 +361,22 @@ class AiTryOnApiService(
             return downloadBitmapFromUrl(urlCandidate)
         }
         return null
+    }
+
+    private fun extractGeminiInlineBase64(json: JSONObject): String {
+        val candidates = json.optJSONArray("candidates") ?: return ""
+        for (c in 0 until candidates.length()) {
+            val parts = candidates.optJSONObject(c)
+                ?.optJSONObject("content")
+                ?.optJSONArray("parts") ?: continue
+            for (p in 0 until parts.length()) {
+                val part = parts.optJSONObject(p) ?: continue
+                val inlineData = part.optJSONObject("inlineData") ?: part.optJSONObject("inline_data")
+                val data = inlineData?.optString("data").orEmpty()
+                if (data.isNotBlank()) return data
+            }
+        }
+        return ""
     }
 
     internal fun resolvePollUrl(json: JSONObject): String? {
@@ -421,6 +508,7 @@ class AiTryOnApiService(
         val opts = BitmapFactory.Options().apply {
             inSampleSize = sampleSize
             inPreferredConfig = Bitmap.Config.ARGB_8888
+            inMutable = true
         }
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
     }

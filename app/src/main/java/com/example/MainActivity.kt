@@ -34,7 +34,7 @@ class MainActivity : ComponentActivity() {
 
         val appContext = applicationContext
         val database = AtelierDatabase.getInstance(appContext)
-        val firebaseAiService = VirtualTryOnService()
+        val firebaseAiService = VirtualTryOnService(appContext)
         val repository = AtelierRepository(
             dao = database.atelierDao(),
             preferencesDataStore = UserPreferencesDataStore(appContext),

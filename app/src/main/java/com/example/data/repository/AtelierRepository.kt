@@ -6,6 +6,8 @@ import android.net.Uri
 import com.example.data.ai.ApiConfig
 import com.example.data.ai.ApiConfigSnapshot
 import com.example.data.ai.ConnectionTestResult
+import com.example.data.ai.FirebaseInitStatus
+import com.example.data.ai.FirebaseRuntimeState
 import com.example.data.ai.GarmentBitmapInput
 import com.example.data.ai.TryOnProvider
 import com.example.data.ai.TryOnServiceRouter
@@ -24,6 +26,11 @@ import com.example.data.model.OutfitStyleNote
 import com.example.data.model.StyleTag
 import com.example.data.model.UserPreferences
 import com.example.data.model.WardrobeCategory
+import com.example.data.web.DownloadedWebImage
+import com.example.data.web.WebImageImporter
+import com.example.data.web.WebSearchConfig
+import com.example.data.web.WebSearchProvider
+import com.example.data.web.WebSearchResponse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -43,7 +50,8 @@ class AtelierRepository(
     val imageStorage: ImageStorageManager,
     private val aiService: VirtualTryOnService,
     private val secureApiKeyStore: SecureApiKeyStore,
-    private val tryOnRouter: TryOnServiceRouter = TryOnServiceRouter(aiService)
+    private val tryOnRouter: TryOnServiceRouter = TryOnServiceRouter(aiService),
+    private val webImageImporter: WebImageImporter = WebImageImporter()
 ) {
     val basePhotos: Flow<List<BasePhotoEntity>> = dao.observeBasePhotos()
     val wardrobeItems: Flow<List<WardrobeItemEntity>> = dao.observeWardrobeItems()
@@ -51,6 +59,8 @@ class AtelierRepository(
     val presets: Flow<List<OutfitPresetEntity>> = dao.observePresets()
     val preferences: Flow<UserPreferences> = preferencesDataStore.preferences
     val apiConfigSnapshot: StateFlow<ApiConfigSnapshot> = secureApiKeyStore.configSnapshot
+    val webSearchConfig: StateFlow<WebSearchConfig> = secureApiKeyStore.webSearchConfig
+    val firebaseStatus: StateFlow<FirebaseInitStatus> = FirebaseRuntimeState.status
 
     suspend fun seedStarterAssetsIfEmpty() = withContext(Dispatchers.IO) {
         val spec = ImageStorageManager.starterResources()
@@ -269,6 +279,100 @@ class AtelierRepository(
         return saved
     }
 
+    suspend fun addWardrobeItemFromBitmap(
+        bitmap: Bitmap,
+        name: String,
+        category: WardrobeCategory,
+        subType: String,
+        styleTag: StyleTag,
+        colorTag: String,
+        brandTag: String,
+        notes: String,
+        prefs: UserPreferences
+    ): SavedImageResult {
+        val safeMax = prefs.maxImageSizePx.coerceAtMost(WebImageImporter.MAX_IMPORT_DIMENSION_PX)
+        val saved = imageStorage.saveCompressedFromBitmap(
+            bitmap = bitmap,
+            isWardrobeItem = true,
+            maxDimensionPx = safeMax,
+            jpegQuality = prefs.jpegQuality
+        )
+        dao.insertWardrobeItem(
+            WardrobeItemEntity(
+                name = name.trim().ifBlank { subType.ifBlank { category.shortLabel } },
+                category = category.id,
+                subType = subType.trim(),
+                styleTag = if (styleTag == StyleTag.ALL) StyleTag.CASUAL.id else styleTag.id,
+                colorTag = colorTag.trim(),
+                brandTag = brandTag.trim(),
+                notes = notes.trim(),
+                filePath = saved.filePath,
+                fileSizeBytes = saved.fileSizeBytes
+            )
+        )
+        return saved
+    }
+
+    suspend fun addWardrobeItemFromDrawable(
+        drawableResId: Int,
+        name: String,
+        category: WardrobeCategory,
+        subType: String,
+        styleTag: StyleTag,
+        colorTag: String,
+        brandTag: String,
+        notes: String,
+        prefs: UserPreferences
+    ): SavedImageResult {
+        val safeMax = prefs.maxImageSizePx.coerceAtMost(WebImageImporter.MAX_IMPORT_DIMENSION_PX)
+        val saved = imageStorage.saveCompressedFromDrawableAny(
+            drawableResId = drawableResId,
+            isWardrobeItem = true,
+            maxDimensionPx = safeMax,
+            jpegQuality = prefs.jpegQuality
+        )
+        dao.insertWardrobeItem(
+            WardrobeItemEntity(
+                name = name.trim().ifBlank { subType.ifBlank { category.shortLabel } },
+                category = category.id,
+                subType = subType.trim(),
+                styleTag = if (styleTag == StyleTag.ALL) StyleTag.CASUAL.id else styleTag.id,
+                colorTag = colorTag.trim(),
+                brandTag = brandTag.trim(),
+                notes = notes.trim(),
+                filePath = saved.filePath,
+                fileSizeBytes = saved.fileSizeBytes
+            )
+        )
+        return saved
+    }
+
+    suspend fun downloadWebImage(
+        rawUrl: String,
+        maxDimensionPx: Int = WebImageImporter.MAX_IMPORT_DIMENSION_PX
+    ): DownloadedWebImage = webImageImporter.downloadImage(rawUrl, maxDimensionPx)
+
+    suspend fun searchOnlineItems(
+        query: String,
+        isOnline: Boolean
+    ): WebSearchResponse = webImageImporter.searchOnlineItems(
+        query = query,
+        config = secureApiKeyStore.loadWebSearchConfig(),
+        isOnline = isOnline
+    )
+
+    fun saveWebSearchSettings(
+        provider: WebSearchProvider,
+        apiKey: String,
+        baseUrl: String
+    ) {
+        secureApiKeyStore.saveWebSearchSettings(provider, apiKey, baseUrl)
+    }
+
+    fun clearWebSearchKey() {
+        secureApiKeyStore.clearWebSearchKey()
+    }
+
     suspend fun deleteWardrobeItem(item: WardrobeItemEntity) {
         dao.deleteWardrobeItem(item)
         imageStorage.deleteFileQuietly(item.filePath)
@@ -341,10 +445,25 @@ class AtelierRepository(
             savedProvider = provider,
             savedEncryptedKey = apiKey.trim(),
             savedBaseUrl = baseUrl.trim(),
-            savedModelId = modelId.trim()
+            savedModelId = modelId.trim(),
+            firebaseAvailable = firebaseStatus.value.isInitialized
         )
+        if (provider == TryOnProvider.FIREBASE_AI && !firebaseStatus.value.isInitialized) {
+            return ConnectionTestResult.DemoActive(
+                firebaseStatus.value.reason.ifBlank {
+                    "Firebase AI isn't configured in this build. Use Demo Preview or a REST API key."
+                }
+            )
+        }
         return tryOnRouter.resolve(snapshot).testConnection()
     }
+
+    fun selectProvider(provider: TryOnProvider) {
+        secureApiKeyStore.selectProvider(provider)
+    }
+
+    fun getLastConfiguredRestProvider(): TryOnProvider =
+        secureApiKeyStore.getLastConfiguredRestProvider()
 
     fun saveApiSettings(
         provider: TryOnProvider,

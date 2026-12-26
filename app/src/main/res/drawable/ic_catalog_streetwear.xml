@@ -1,0 +1,22 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="380dp"
+    android:viewportWidth="320"
+    android:viewportHeight="380">
+    <path android:fillColor="#16161B" android:pathData="M0,0h320v380h-320z"/>
+    <path android:fillColor="#1F1F27" android:pathData="M160,190m-126,0a126,126 0,1 1,252 0a126,126 0,1 1,-252 0"/>
+    <path android:fillColor="#00000000" android:strokeColor="#33D4AF37" android:strokeWidth="1.5"
+        android:pathData="M160,190m-116,0a116,116 0,1 1,232 0a116,116 0,1 1,-232 0"/>
+    <!-- Streetwear Oversized Tee / Bomber Top -->
+    <path android:fillColor="#22222B" android:strokeColor="#D4AF37" android:strokeWidth="2"
+        android:pathData="M126,64 L194,64 L240,94 L224,148 L198,136 L196,192 L124,192 L122,136 L96,148 L80,94 Z"/>
+    <!-- Collar accent -->
+    <path android:fillColor="#14141A" android:strokeColor="#D4AF37" android:strokeWidth="2"
+        android:pathData="M138,64 C146,84 174,84 182,64 Z"/>
+    <!-- Wide Cargo Joggers -->
+    <path android:fillColor="#111116" android:strokeColor="#4D4D5C" android:strokeWidth="2"
+        android:pathData="M122,202 L198,202 L212,326 L172,326 L160,248 L148,326 L108,326 Z"/>
+    <!-- Cargo pockets -->
+    <path android:fillColor="#191922" android:strokeColor="#D4AF37" android:strokeWidth="1.5"
+        android:pathData="M114,244 L136,244 L134,274 L112,274 Z M184,244 L206,244 L208,274 L186,274 Z"/>
+</vector>

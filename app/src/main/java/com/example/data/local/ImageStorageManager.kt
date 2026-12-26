@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.R
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +70,72 @@ class ImageStorageManager(private val context: Context) {
         val result = saveCompressedFromUri(uri, isWardrobeItem, maxDimensionPx, jpegQuality)
         runCatching { sourceFile.delete() }
         result
+    }
+
+    suspend fun saveCompressedFromBitmap(
+        bitmap: Bitmap,
+        isWardrobeItem: Boolean,
+        maxDimensionPx: Int = 1024,
+        jpegQuality: Int = 88
+    ): SavedImageResult = withContext(Dispatchers.IO) {
+        val targetDir = if (isWardrobeItem) wardrobeDir else photosDir
+        val safeMax = maxDimensionPx.coerceIn(256, 1024)
+        val resized = scaleDownIfNeeded(bitmap, safeMax)
+        try {
+            writeBitmapToJpeg(resized, targetDir, jpegQuality)
+        } finally {
+            if (resized !== bitmap) resized.recycle()
+        }
+    }
+
+    suspend fun saveCompressedFromDrawableAny(
+        drawableResId: Int,
+        isWardrobeItem: Boolean,
+        maxDimensionPx: Int = 1024,
+        jpegQuality: Int = 88
+    ): SavedImageResult = withContext(Dispatchers.IO) {
+        val targetDir = if (isWardrobeItem) wardrobeDir else photosDir
+        val safeMax = maxDimensionPx.coerceIn(256, 1024)
+
+        // First try fast sampled bitmap decode for raster JPG/PNG resources
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeResource(context.resources, drawableResId, bounds)
+        if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = calculateInSampleSize(bounds, safeMax, safeMax)
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val decoded = BitmapFactory.decodeResource(context.resources, drawableResId, decodeOpts)
+            if (decoded != null) {
+                return@withContext try {
+                    val resized = scaleDownIfNeeded(decoded, safeMax)
+                    val saved = writeBitmapToJpeg(resized, targetDir, jpegQuality)
+                    if (resized !== decoded) resized.recycle()
+                    saved
+                } finally {
+                    decoded.recycle()
+                }
+            }
+        }
+
+        // Fallback for XML <vector> drawables: render cleanly onto a matte charcoal ARGB_8888 canvas
+        val drawable = ContextCompat.getDrawable(context, drawableResId)
+            ?: throw IllegalArgumentException("Could not load drawable resource $drawableResId")
+        val intrinsicW = drawable.intrinsicWidth.takeIf { it > 0 } ?: 720
+        val intrinsicH = drawable.intrinsicHeight.takeIf { it > 0 } ?: 860
+        val scale = (safeMax.toFloat() / max(intrinsicW, intrinsicH).toFloat()).coerceAtMost(3f)
+        val targetW = (intrinsicW * scale).roundToInt().coerceIn(320, safeMax)
+        val targetH = (intrinsicH * scale).roundToInt().coerceIn(320, safeMax)
+        val bitmap = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = Canvas(bitmap)
+            canvas.drawColor(Color.rgb(22, 22, 27))
+            drawable.setBounds(0, 0, targetW, targetH)
+            drawable.draw(canvas)
+            writeBitmapToJpeg(bitmap, targetDir, jpegQuality)
+        } finally {
+            bitmap.recycle()
+        }
     }
 
     suspend fun saveGeneratedLookBitmap(

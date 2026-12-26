@@ -39,8 +39,10 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -62,13 +64,18 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import android.graphics.Bitmap
 import com.example.data.model.CaptureTarget
 import com.example.data.model.FramingMode
+import com.example.data.model.StyleTag
 import com.example.data.model.WardrobeCategory
+import com.example.data.web.BulkImportMatcher
+import com.example.data.web.WebImageImporter
 import com.example.ui.components.AddBasePhotoSheet
 import com.example.ui.components.AddWardrobeItemSheet
 import com.example.ui.components.CameraCaptureModal
 import com.example.ui.components.CameraPermissionDeniedDialog
+import com.example.ui.components.ImportFromInternetSheet
 import com.example.ui.components.PhotoSourceBottomSheet
 import com.example.ui.screens.SavedLooksScreen
 import com.example.ui.screens.SettingsScreen
@@ -93,7 +100,16 @@ private data class PendingMedia(
     val target: CaptureTarget,
     val category: WardrobeCategory,
     val uri: Uri? = null,
-    val file: File? = null
+    val file: File? = null,
+    val bitmap: Bitmap? = null,
+    val drawableRes: Int? = null,
+    val initialName: String = "",
+    val initialSubType: String = "",
+    val initialStyleTag: StyleTag = StyleTag.CASUAL,
+    val initialColor: String = "",
+    val initialBrand: String = "",
+    val sourceNotes: String = "",
+    val sourceHint: String? = null
 )
 
 @Composable
@@ -120,11 +136,34 @@ fun AtelierApp(viewModel: AtelierViewModel) {
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val storageBytes by viewModel.storageBytes.collectAsStateWithLifecycle()
     val apiConfig by viewModel.apiConfig.collectAsStateWithLifecycle()
+    val firebaseStatus by viewModel.firebaseStatus.collectAsStateWithLifecycle()
     val connectionTestState by viewModel.connectionTestState.collectAsStateWithLifecycle()
+    val webSearchConfig by viewModel.webSearchConfig.collectAsStateWithLifecycle()
+    val urlPreviewState by viewModel.urlPreviewState.collectAsStateWithLifecycle()
+    val webSearchResults by viewModel.webSearchResults.collectAsStateWithLifecycle()
+    val isSearchingWeb by viewModel.isSearchingWeb.collectAsStateWithLifecycle()
+    val webSearchIsFallback by viewModel.webSearchIsFallback.collectAsStateWithLifecycle()
+    val webSearchProviderLabel by viewModel.webSearchProviderLabel.collectAsStateWithLifecycle()
+    val webSearchNotice by viewModel.webSearchNotice.collectAsStateWithLifecycle()
+    val downloadingWebItemId by viewModel.downloadingWebItemId.collectAsStateWithLifecycle()
+    val bulkImportState by viewModel.bulkImportState.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         viewModel.snackbarEvents.collect { message ->
             snackbarHostState.showSnackbar(message)
+        }
+    }
+    LaunchedEffect(Unit) {
+        viewModel.tryOnErrorEvents.collect { errorMessage ->
+            val result = snackbarHostState.showSnackbar(
+                message = errorMessage,
+                actionLabel = "Retry",
+                withDismissAction = true,
+                duration = SnackbarDuration.Long
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                viewModel.generateTryOn()
+            }
         }
     }
 
@@ -134,6 +173,7 @@ fun AtelierApp(viewModel: AtelierViewModel) {
     var showCameraDeniedDialog by remember { mutableStateOf(false) }
     var pendingCaptureRequest by remember { mutableStateOf<Pair<CaptureTarget, WardrobeCategory>?>(null) }
     var pendingMedia by remember { mutableStateOf<PendingMedia?>(null) }
+    var importInternetCategory by remember { mutableStateOf<WardrobeCategory?>(null) }
 
     // Zero-permission Android Photo Picker (Google Play policy compliant)
     var activePickerRequest by remember { mutableStateOf<Pair<CaptureTarget, WardrobeCategory>?>(null) }
@@ -312,11 +352,17 @@ fun AtelierApp(viewModel: AtelierViewModel) {
                                 styleNoteState = styleNoteState,
                                 isOnline = isOnline,
                                 activeEngineLabel = when {
+                                    apiConfig.isFirebaseMissingFallback -> "DEMO FALLBACK"
                                     apiConfig.isUsingDemoFallback -> "DEMO MODE"
                                     else -> apiConfig.provider.displayName.uppercase()
                                 },
+                                apiConfig = apiConfig,
+                                firebaseStatus = firebaseStatus,
                                 onSelectBasePhoto = viewModel::selectBasePhoto,
                                 onSelectStyleTag = viewModel::selectStyleTag,
+                                onSwitchProvider = viewModel::switchTryOnProvider,
+                                onSwitchToRestProvider = viewModel::switchToRestProvider,
+                                onOpenApiSettings = { navigateTo(AtelierRoute.SETTINGS) },
                                 onAddBasePhotoClick = {
                                     sourceSheetTarget = CaptureTarget.BASE_PHOTO to WardrobeCategory.ALL
                                 },
@@ -340,18 +386,34 @@ fun AtelierApp(viewModel: AtelierViewModel) {
                         }
 
                         composable(AtelierRoute.WARDROBE.route) {
+                            val combinedCatalogPool = remember(webSearchResults) {
+                                (webSearchResults + WebImageImporter.CURATED_FALLBACK_ITEMS)
+                                    .distinctBy { BulkImportMatcher.sourceKeyFor(it) }
+                            }
                             WardrobeScreen(
                                 items = wardrobeItems,
                                 selectedCategory = selectedCategory,
                                 selectedStyleTag = selectedStyleTag,
                                 searchQuery = wardrobeSearch,
                                 selectedOutfit = selectedOutfit,
+                                availableCatalogItems = combinedCatalogPool,
+                                bulkImportState = bulkImportState,
                                 onSelectCategory = viewModel::selectCategory,
                                 onSelectStyleTag = viewModel::selectStyleTag,
                                 onSearchChange = viewModel::updateWardrobeSearch,
                                 onAddItemClick = { category ->
                                     sourceSheetTarget = CaptureTarget.WARDROBE_ITEM to category
                                 },
+                                onDownloadAllSection = { batch, label, cat, style ->
+                                    viewModel.startBulkImport(
+                                        items = batch,
+                                        sectionLabel = label,
+                                        fallbackCategory = cat,
+                                        fallbackStyleTag = style
+                                    )
+                                },
+                                onCancelBulkImport = viewModel::cancelBulkImport,
+                                onDismissBulkSummary = viewModel::dismissBulkImportSummary,
                                 onToggleItemForTryOn = { item ->
                                     viewModel.toggleWardrobeItem(item)
                                 },
@@ -379,6 +441,7 @@ fun AtelierApp(viewModel: AtelierViewModel) {
                                 activeBasePhoto = activeBasePhoto,
                                 preferences = preferences,
                                 apiConfig = apiConfig,
+                                firebaseStatus = firebaseStatus,
                                 connectionTestState = connectionTestState,
                                 storageBytes = storageBytes,
                                 isOnline = isOnline,
@@ -404,7 +467,7 @@ fun AtelierApp(viewModel: AtelierViewModel) {
         }
     }
 
-    // Source Picker Bottom Sheet (Camera vs Zero-Permission Photo Picker)
+    // Source Picker Bottom Sheet (Camera vs Zero-Permission Photo Picker vs Import from Internet)
     sourceSheetTarget?.let { (target, category) ->
         PhotoSourceBottomSheet(
             title = if (target == CaptureTarget.BASE_PHOTO) {
@@ -415,11 +478,83 @@ fun AtelierApp(viewModel: AtelierViewModel) {
             subtitle = if (target == CaptureTarget.BASE_PHOTO) {
                 "Use a well-lit full-body or upper-body photo facing the camera."
             } else {
-                "Photograph your garment on a clean flat surface or pick from Gallery."
+                "Capture a piece, pick from Gallery, or import directly from the web."
             },
             onTakePhoto = { launchCameraFlow(target, category) },
             onPickGallery = { launchGalleryPicker(target, category) },
+            onImportFromInternet = if (target == CaptureTarget.WARDROBE_ITEM) {
+                {
+                    viewModel.clearUrlPreview()
+                    importInternetCategory = category
+                }
+            } else {
+                null
+            },
             onDismiss = { sourceSheetTarget = null }
+        )
+    }
+
+    // Import from Internet Bottom Sheet (Paste URL + Search Online Items)
+    importInternetCategory?.let { defaultCat ->
+        ImportFromInternetSheet(
+            urlPreviewState = urlPreviewState,
+            searchResults = webSearchResults,
+            isSearching = isSearchingWeb,
+            isSearchFallback = webSearchIsFallback,
+            searchProviderLabel = webSearchProviderLabel,
+            searchNotice = webSearchNotice,
+            searchConfig = webSearchConfig,
+            downloadingItemId = downloadingWebItemId,
+            isOnline = isOnline,
+            bulkImportState = bulkImportState,
+            onLoadUrlPreview = viewModel::loadWebUrlPreview,
+            onClearUrlPreview = viewModel::clearUrlPreview,
+            onConfirmUrlImport = { downloaded ->
+                importInternetCategory = null
+                viewModel.clearUrlPreview()
+                pendingMedia = PendingMedia(
+                    target = CaptureTarget.WARDROBE_ITEM,
+                    category = defaultCat,
+                    bitmap = downloaded.bitmap,
+                    sourceNotes = "source:${downloaded.sourceUrl.trim().lowercase()}",
+                    sourceHint = "Downloaded from web — resized to max 1024px & saved offline."
+                )
+            },
+            onSearchQuery = viewModel::searchOnlineItems,
+            onSelectSearchItem = { item ->
+                viewModel.downloadCatalogItemForImport(item) { downloaded ->
+                    importInternetCategory = null
+                    pendingMedia = PendingMedia(
+                        target = CaptureTarget.WARDROBE_ITEM,
+                        category = item.suggestedCategory,
+                        bitmap = downloaded?.bitmap,
+                        drawableRes = item.localDrawableRes,
+                        initialName = item.title,
+                        initialSubType = item.suggestedSubType,
+                        initialStyleTag = item.suggestedStyleTag,
+                        initialColor = item.suggestedColor,
+                        initialBrand = item.suggestedBrand,
+                        sourceNotes = BulkImportMatcher.sourceTagForNotes(item),
+                        sourceHint = "Imported from ${item.sourceLabel} — saved offline inside your Closet."
+                    )
+                }
+            },
+            onImportAllResults = { batch, label ->
+                viewModel.startBulkImport(
+                    items = batch,
+                    sectionLabel = label,
+                    fallbackCategory = defaultCat,
+                    fallbackStyleTag = selectedStyleTag
+                )
+            },
+            onCancelBulkImport = viewModel::cancelBulkImport,
+            onDismissBulkSummary = viewModel::dismissBulkImportSummary,
+            onSaveSearchApiConfig = viewModel::saveWebSearchSettings,
+            onClearSearchApiKey = viewModel::clearWebSearchKey,
+            onDismiss = {
+                importInternetCategory = null
+                viewModel.clearUrlPreview()
+            }
         )
     }
 
@@ -489,20 +624,38 @@ fun AtelierApp(viewModel: AtelierViewModel) {
                 AddWardrobeItemSheet(
                     previewUri = media.uri,
                     previewFile = media.file,
+                    previewBitmap = media.bitmap,
+                    previewDrawableRes = media.drawableRes,
                     initialCategory = media.category,
+                    initialName = media.initialName,
+                    initialSubType = media.initialSubType,
+                    initialStyleTag = media.initialStyleTag,
+                    initialColor = media.initialColor,
+                    initialBrand = media.initialBrand,
+                    sourceHint = media.sourceHint,
                     onConfirm = { name, category, subType, styleTag, color, brand, notes ->
+                        val mergedNotes = listOf(notes.trim(), media.sourceNotes.trim())
+                            .filter { it.isNotBlank() }
+                            .joinToString(" | ")
                         when {
+                            media.bitmap != null -> viewModel.addWardrobeItemFromBitmap(
+                                media.bitmap, name, category, subType, styleTag, color, brand, mergedNotes
+                            )
+                            media.drawableRes != null -> viewModel.addWardrobeItemFromDrawable(
+                                media.drawableRes, name, category, subType, styleTag, color, brand, mergedNotes
+                            )
                             media.file != null -> viewModel.addWardrobeItemFromFile(
-                                media.file, name, category, subType, styleTag, color, brand, notes
+                                media.file, name, category, subType, styleTag, color, brand, mergedNotes
                             )
                             media.uri != null -> viewModel.addWardrobeItemFromUri(
-                                media.uri, name, category, subType, styleTag, color, brand, notes
+                                media.uri, name, category, subType, styleTag, color, brand, mergedNotes
                             )
                         }
                         pendingMedia = null
                     },
                     onDismiss = {
                         media.file?.delete()
+                        media.bitmap?.takeUnless { it.isRecycled }?.recycle()
                         pendingMedia = null
                     }
                 )

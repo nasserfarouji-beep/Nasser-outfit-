@@ -60,36 +60,74 @@ class DemoModeTryOnService : VirtualTryOnEngine {
         }
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), vignette)
 
-        // Render compact stacked garment preview cards on right edge
-        val cardSize = (width * 0.24f).coerceIn(110f, 210f)
-        val rightMargin = width * 0.045f
-        var cursorY = height * 0.20f
+        // Render compact garment preview cards (up to 6 selected pieces) with category labels
+        val previewItems = garments.take(6)
+        val useTwoColumns = previewItems.size > 3
+        val cardSize = if (useTwoColumns) {
+            (width * 0.19f).coerceIn(92f, 165f)
+        } else {
+            (width * 0.23f).coerceIn(110f, 200f)
+        }
+        val rightMargin = width * 0.04f
+        val startY = height * 0.18f
+        val gap = (width * 0.02f).coerceIn(10f, 20f)
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 3f
-            color = Color.argb(220, 212, 175, 55)
+            color = Color.argb(225, 212, 175, 55)
         }
         val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(185, 18, 18, 22)
+            color = Color.argb(195, 18, 18, 22)
+        }
+        val labelBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(215, 14, 14, 17)
+        }
+        val labelTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(212, 175, 55)
+            textSize = (cardSize * 0.135f).coerceIn(12f, 22f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
         }
 
-        garments.take(3).forEach { garment ->
+        val cardHeight = cardSize * 1.2f
+        previewItems.forEachIndexed { index, garment ->
+            val col = if (useTwoColumns) index % 2 else 0
+            val row = if (useTwoColumns) index / 2 else index
+            val rightEdge = width - rightMargin - col * (cardSize + gap)
+            val topEdge = startY + row * (cardHeight + gap)
             val cardRect = RectF(
-                width - rightMargin - cardSize,
-                cursorY,
-                width - rightMargin,
-                cursorY + cardSize * 1.18f
+                rightEdge - cardSize,
+                topEdge,
+                rightEdge,
+                topEdge + cardHeight
             )
-            canvas.drawRoundRect(cardRect, 20f, 20f, shadowPaint)
+            canvas.drawRoundRect(cardRect, 18f, 18f, shadowPaint)
             val innerRect = RectF(
-                cardRect.left + 8f,
-                cardRect.top + 8f,
-                cardRect.right - 8f,
-                cardRect.bottom - 8f
+                cardRect.left + 7f,
+                cardRect.top + 7f,
+                cardRect.right - 7f,
+                cardRect.bottom - 7f
             )
             canvas.drawBitmap(garment.bitmap, null, innerRect, Paint(Paint.ANTI_ALIAS_FLAG))
-            canvas.drawRoundRect(cardRect, 20f, 20f, borderPaint)
-            cursorY = cardRect.bottom + 18f
+
+            val categoryTag = com.example.data.model.WardrobeCategory.fromId(garment.item.category)
+                .shortLabel.uppercase().take(8)
+            val pillH = labelTextPaint.textSize + 10f
+            val pillRect = RectF(
+                cardRect.left + 10f,
+                cardRect.bottom - pillH - 10f,
+                cardRect.right - 10f,
+                cardRect.bottom - 10f
+            )
+            canvas.drawRoundRect(pillRect, pillH / 2f, pillH / 2f, labelBgPaint)
+            canvas.drawText(
+                categoryTag,
+                pillRect.centerX(),
+                pillRect.centerY() + (labelTextPaint.textSize * 0.34f),
+                labelTextPaint
+            )
+
+            canvas.drawRoundRect(cardRect, 18f, 18f, borderPaint)
         }
 
         // Unmistakable DEMO PREVIEW watermark badge (top-center)

@@ -22,6 +22,11 @@ class TryOnApiException(
     cause: Throwable? = null
 ) : Exception(message, cause)
 
+class FirebaseNotConfiguredException(
+    override val message: String,
+    cause: Throwable? = null
+) : Exception(message, cause)
+
 /**
  * Clean plug-and-play contract for all Virtual Try-On providers:
  * - [FirebaseAiTryOnService] (keyless Firebase AI Logic)

@@ -1,6 +1,8 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
 import android.net.Uri
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -47,7 +50,15 @@ import java.io.File
 fun AddWardrobeItemSheet(
     previewUri: Uri? = null,
     previewFile: File? = null,
+    previewBitmap: Bitmap? = null,
+    previewDrawableRes: Int? = null,
     initialCategory: WardrobeCategory,
+    initialName: String = "",
+    initialSubType: String = "",
+    initialStyleTag: StyleTag = StyleTag.CASUAL,
+    initialColor: String = "",
+    initialBrand: String = "",
+    sourceHint: String? = null,
     onConfirm: (
         name: String,
         category: WardrobeCategory,
@@ -59,18 +70,22 @@ fun AddWardrobeItemSheet(
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var name by remember { mutableStateOf("") }
-    var category by remember {
+    var name by remember(initialName) { mutableStateOf(initialName) }
+    var category by remember(initialCategory) {
         mutableStateOf(
             if (initialCategory == WardrobeCategory.ALL) WardrobeCategory.TOPS else initialCategory
         )
     }
-    var subType by remember(category) {
-        mutableStateOf(GarmentTypeCatalog.forCategory(category).firstOrNull().orEmpty())
+    var subType by remember(category, initialSubType) {
+        val options = GarmentTypeCatalog.forCategory(category)
+        val match = initialSubType.takeIf { it.isNotBlank() && options.contains(it) }
+        mutableStateOf(match ?: initialSubType.ifBlank { options.firstOrNull().orEmpty() })
     }
-    var styleTag by remember { mutableStateOf(StyleTag.CASUAL) }
-    var colorTag by remember { mutableStateOf("") }
-    var brandTag by remember { mutableStateOf("") }
+    var styleTag by remember(initialStyleTag) {
+        mutableStateOf(if (initialStyleTag == StyleTag.ALL) StyleTag.CASUAL else initialStyleTag)
+    }
+    var colorTag by remember(initialColor) { mutableStateOf(initialColor) }
+    var brandTag by remember(initialBrand) { mutableStateOf(initialBrand) }
     var notes by remember { mutableStateOf("") }
 
     ModalBottomSheet(
@@ -91,7 +106,7 @@ fun AddWardrobeItemSheet(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Image will be resized & compressed automatically for fast try-on.",
+                text = sourceHint ?: "Image will be resized & compressed automatically for fast try-on.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -104,12 +119,32 @@ fun AddWardrobeItemSheet(
                     .clip(RoundedCornerShape(16.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
             ) {
-                AsyncImage(
-                    model = previewFile ?: previewUri,
-                    contentDescription = "New wardrobe item preview",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth().height(170.dp)
-                )
+                when {
+                    previewBitmap != null && !previewBitmap.isRecycled -> {
+                        Image(
+                            bitmap = previewBitmap.asImageBitmap(),
+                            contentDescription = "New wardrobe item preview",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxWidth().height(170.dp)
+                        )
+                    }
+                    previewDrawableRes != null -> {
+                        AsyncImage(
+                            model = previewDrawableRes,
+                            contentDescription = "New wardrobe item preview",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxWidth().height(170.dp)
+                        )
+                    }
+                    else -> {
+                        AsyncImage(
+                            model = previewFile ?: previewUri,
+                            contentDescription = "New wardrobe item preview",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxWidth().height(170.dp)
+                        )
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(14.dp))

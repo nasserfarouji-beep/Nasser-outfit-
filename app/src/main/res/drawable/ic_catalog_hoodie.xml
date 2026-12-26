@@ -1,0 +1,27 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="380dp"
+    android:viewportWidth="320"
+    android:viewportHeight="380">
+    <!-- Matte luxury charcoal studio backdrop -->
+    <path android:fillColor="#16161B" android:pathData="M0,0h320v380h-320z"/>
+    <path android:fillColor="#1F1F27" android:pathData="M160,190m-126,0a126,126 0,1 1,252 0a126,126 0,1 1,-252 0"/>
+    <!-- Subtle champagne accent halo -->
+    <path android:fillColor="#00000000" android:strokeColor="#33D4AF37" android:strokeWidth="1.5"
+        android:pathData="M160,190m-116,0a116,116 0,1 1,232 0a116,116 0,1 1,-232 0"/>
+    <!-- Heavyweight Black Hoodie silhouette -->
+    <path android:fillColor="#0C0C0F" android:strokeColor="#3B3B46" android:strokeWidth="2.5"
+        android:pathData="M115,92 C125,62 195,62 205,92 L222,110 L264,148 L244,248 L216,248 L216,178 L208,308 L112,308 L104,178 L104,248 L76,248 L56,148 L98,110 Z"/>
+    <!-- Hood opening -->
+    <path android:fillColor="#18181E" android:strokeColor="#3B3B46" android:strokeWidth="2"
+        android:pathData="M126,95 C140,126 180,126 194,95 C182,80 138,80 126,95 Z"/>
+    <!-- Drawstrings -->
+    <path android:strokeColor="#D4AF37" android:strokeWidth="2.2" android:fillColor="#00000000"
+        android:pathData="M148,118 L146,168 M172,118 L174,168"/>
+    <!-- Kangaroo pocket -->
+    <path android:fillColor="#111116" android:strokeColor="#31313B" android:strokeWidth="1.8"
+        android:pathData="M128,236 L192,236 L200,282 L120,282 Z"/>
+    <!-- Ribbed hem & cuffs -->
+    <path android:fillColor="#0A0A0D" android:strokeColor="#3B3B46" android:strokeWidth="1.5"
+        android:pathData="M112,294 L208,294 L208,308 L112,308 Z"/>
+</vector>

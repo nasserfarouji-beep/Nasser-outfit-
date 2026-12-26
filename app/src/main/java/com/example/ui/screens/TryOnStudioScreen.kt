@@ -40,9 +40,13 @@ import androidx.compose.material.icons.filled.Checkroom
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material3.AlertDialog
@@ -80,6 +84,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.data.ai.ApiConfig
+import com.example.data.ai.ApiConfigSnapshot
+import com.example.data.ai.FirebaseInitStatus
+import com.example.data.ai.TryOnProvider
 import com.example.data.local.BasePhotoEntity
 import com.example.data.local.OutfitPresetEntity
 import com.example.data.local.WardrobeItemEntity
@@ -109,8 +117,13 @@ fun TryOnStudioScreen(
     styleNoteState: StyleNoteUiState,
     isOnline: Boolean,
     activeEngineLabel: String = "",
+    apiConfig: ApiConfigSnapshot = ApiConfig.resolve(null, "", "", ""),
+    firebaseStatus: FirebaseInitStatus = FirebaseInitStatus(isInitialized = true),
     onSelectBasePhoto: (BasePhotoEntity) -> Unit,
     onSelectStyleTag: (StyleTag) -> Unit = {},
+    onSwitchProvider: (TryOnProvider) -> Unit = {},
+    onSwitchToRestProvider: () -> Unit = {},
+    onOpenApiSettings: () -> Unit = {},
     onAddBasePhotoClick: () -> Unit,
     onAddWardrobeItemClick: (WardrobeCategory) -> Unit,
     onToggleItem: (WardrobeItemEntity) -> Unit,
@@ -130,7 +143,9 @@ fun TryOnStudioScreen(
     val haptic = LocalHapticFeedback.current
     var pickingCategory by remember { mutableStateOf<WardrobeCategory?>(null) }
     var showPhotoSwitcher by remember { mutableStateOf(false) }
+    var showEngineSwitcher by remember { mutableStateOf(false) }
     var showSavePresetDialog by remember { mutableStateOf(false) }
+    var firebaseNoticeDismissed by remember { mutableStateOf(false) }
 
     val isGenerating = tryOnState is TryOnUiState.Loading
     val ctaScale by animateFloatAsState(
@@ -146,13 +161,176 @@ fun TryOnStudioScreen(
         contentPadding = PaddingValues(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Offline notice strip above full-bleed stage when offline
+        // Non-blocking status notices above the preview canvas (never obstructs the portrait)
         item {
-            AnimatedVisibility(
-                visible = !isOnline,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OfflineStatusBanner()
+                AnimatedVisibility(visible = !isOnline) {
+                    OfflineStatusBanner()
+                }
+
+                AnimatedVisibility(
+                    visible = apiConfig.isFirebaseMissingFallback && !firebaseNoticeDismissed && tryOnState !is TryOnUiState.Error
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.9f),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("studio_firebase_notice_banner")
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Demo Preview Fallback Active",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                IconButton(
+                                    onClick = { firebaseNoticeDismissed = true },
+                                    modifier = Modifier.testTag("studio_dismiss_firebase_notice")
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        contentDescription = "Dismiss notice",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Firebase AI isn't configured in this build. You can preview looks locally or switch to a REST API key.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(
+                                    onClick = { showEngineSwitcher = true },
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("studio_notice_switch_engine")
+                                ) {
+                                    Text("Switch Engine", color = MaterialTheme.colorScheme.primary)
+                                }
+                                TextButton(
+                                    onClick = onOpenApiSettings,
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("studio_notice_open_settings")
+                                ) {
+                                    Text("API Settings", color = MaterialTheme.colorScheme.onSurface)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = tryOnState is TryOnUiState.Error) {
+                    val errorState = tryOnState as? TryOnUiState.Error
+                    if (errorState != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.94f),
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("studio_non_blocking_error_banner")
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = if (errorState.isOffline) "Connection Needed" else "Try-On Error",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = onResetTryOn,
+                                        modifier = Modifier.testTag("studio_dismiss_error_button")
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Close,
+                                            contentDescription = "Dismiss error",
+                                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = errorState.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.92f)
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onGenerateTryOn()
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.error,
+                                            contentColor = Color.White
+                                        ),
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("studio_retry_button")
+                                    ) {
+                                        Text("Retry")
+                                    }
+                                    Surface(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onPreviewDemo()
+                                        },
+                                        color = MaterialTheme.colorScheme.surface,
+                                        shape = RoundedCornerShape(999.dp),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("studio_demo_preview_fallback_button")
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 14.dp)
+                                        ) {
+                                            Text(
+                                                text = "Demo Preview",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                    TextButton(
+                                        onClick = onOpenApiSettings,
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("studio_error_api_settings_button")
+                                    ) {
+                                        Text("Settings", color = MaterialTheme.colorScheme.onErrorContainer)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -187,18 +365,35 @@ fun TryOnStudioScreen(
                         )
                         if (tryOnState.isDemoPreview) {
                             Surface(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    showEngineSwitcher = true
+                                },
                                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
                                 shape = RoundedCornerShape(999.dp),
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .padding(bottom = 74.dp)
+                                    .height(48.dp)
+                                    .testTag("studio_demo_badge_switch_engine")
                             ) {
-                                Text(
-                                    text = "DEMO MODE PREVIEW",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                ) {
+                                    Text(
+                                        text = "DEMO MODE PREVIEW",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                    Icon(
+                                        Icons.Filled.ExpandMore,
+                                        contentDescription = "Switch Try-On engine",
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -352,18 +547,36 @@ fun TryOnStudioScreen(
                             )
                         } else if (activeBasePhoto != null) {
                             Surface(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    showEngineSwitcher = true
+                                },
                                 color = GlassSurface,
                                 border = BorderStroke(1.dp, GlassBorder),
-                                shape = RoundedCornerShape(999.dp)
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("studio_engine_switcher_pill")
                             ) {
-                                Text(
-                                    text = activeEngineLabel.ifBlank {
-                                        if (activeBasePhoto.isSample) "SAMPLE" else "BASE"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(start = 14.dp, end = 10.dp)
+                                ) {
+                                    Text(
+                                        text = activeEngineLabel.ifBlank {
+                                            if (activeBasePhoto.isSample) "SAMPLE" else "BASE"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Icon(
+                                        Icons.Filled.ExpandMore,
+                                        contentDescription = "Switch Try-On engine",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -375,91 +588,6 @@ fun TryOnStudioScreen(
                         statusMessage = tryOnState.stepMessage,
                         modifier = Modifier.fillMaxSize()
                     )
-                }
-
-                // Error overlay card with Retry
-                if (tryOnState is TryOnUiState.Error) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.96f),
-                        shape = RoundedCornerShape(18.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .padding(start = 12.dp, end = 12.dp, bottom = 78.dp)
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    Icons.Filled.ErrorOutline,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = if (tryOnState.isOffline) "Connection Needed" else "Try-On Unavailable",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onErrorContainer
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = tryOnState.message,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.92f)
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onGenerateTryOn()
-                                    },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.error,
-                                        contentColor = Color.White
-                                    ),
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .testTag("studio_retry_button")
-                                ) {
-                                    Text("Retry")
-                                }
-                                Surface(
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onPreviewDemo()
-                                    },
-                                    color = MaterialTheme.colorScheme.surface,
-                                    shape = RoundedCornerShape(999.dp),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .testTag("studio_demo_preview_fallback_button")
-                                ) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier.padding(horizontal = 14.dp)
-                                    ) {
-                                        Text(
-                                            text = "Demo Preview",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
-                                TextButton(
-                                    onClick = onResetTryOn,
-                                    modifier = Modifier.height(48.dp)
-                                ) {
-                                    Text("Dismiss", color = MaterialTheme.colorScheme.onErrorContainer)
-                                }
-                            }
-                        }
-                    }
                 }
 
                 // Floating bottom action pill row: Randomize + "Generate Look" CTA + Reset
@@ -1075,6 +1203,190 @@ fun TryOnStudioScreen(
                 }
             }
         )
+    }
+
+    // 3-Mode Try-On Engine Switcher Sheet (Firebase AI / REST API Key / Demo Preview)
+    if (showEngineSwitcher) {
+        ModalBottomSheet(
+            onDismissRequest = { showEngineSwitcher = false },
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Try-On Engine",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Switch modes anytime without losing your saved API key or wardrobe.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+
+                EngineOptionCard(
+                    icon = Icons.Filled.AutoAwesome,
+                    title = "Firebase AI",
+                    subtitle = if (firebaseStatus.isInitialized) {
+                        "Keyless Gemini via App Check · Project ${firebaseStatus.projectId.ifBlank { "ready" }}"
+                    } else {
+                        "Config missing in this build (falls back cleanly to Demo Preview)"
+                    },
+                    selected = apiConfig.provider == TryOnProvider.FIREBASE_AI,
+                    badge = if (firebaseStatus.isInitialized) "READY" else "FALLBACK",
+                    testTag = "engine_option_firebase_ai",
+                    onClick = {
+                        onSwitchProvider(TryOnProvider.FIREBASE_AI)
+                        showEngineSwitcher = false
+                    }
+                )
+
+                EngineOptionCard(
+                    icon = Icons.Filled.Key,
+                    title = "Direct REST API Key",
+                    subtitle = if (apiConfig.hasValidRestKey) {
+                        "${if (apiConfig.provider.requiresApiKey) apiConfig.provider.displayName else "Saved provider"} · Encrypted key (${apiConfig.maskedKey()})"
+                    } else {
+                        "Use your own FASHN, fal.ai, Replicate, or custom endpoint key"
+                    },
+                    selected = apiConfig.provider.requiresApiKey,
+                    badge = if (apiConfig.hasValidRestKey) "ENCRYPTED" else "SETUP",
+                    testTag = "engine_option_rest_api",
+                    onClick = {
+                        showEngineSwitcher = false
+                        if (apiConfig.hasValidRestKey) {
+                            onSwitchToRestProvider()
+                        } else {
+                            onSwitchToRestProvider()
+                            onOpenApiSettings()
+                        }
+                    }
+                )
+
+                EngineOptionCard(
+                    icon = Icons.Filled.PlayCircleOutline,
+                    title = "Demo Preview Mode",
+                    subtitle = "Instant offline preview simulation — no Firebase or API key required",
+                    selected = apiConfig.provider == TryOnProvider.DEMO_MODE,
+                    badge = "OFFLINE",
+                    testTag = "engine_option_demo_mode",
+                    onClick = {
+                        onSwitchProvider(TryOnProvider.DEMO_MODE)
+                        showEngineSwitcher = false
+                    }
+                )
+
+                Spacer(modifier = Modifier.height(4.dp))
+                TextButton(
+                    onClick = {
+                        showEngineSwitcher = false
+                        onOpenApiSettings()
+                    },
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .height(48.dp)
+                        .testTag("engine_sheet_open_settings")
+                ) {
+                    Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Configure API Settings")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EngineOptionCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    badge: String,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+        },
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text(
+                            text = badge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (selected) {
+                Icon(
+                    Icons.Filled.Check,
+                    contentDescription = "Selected engine",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
     }
 }
 

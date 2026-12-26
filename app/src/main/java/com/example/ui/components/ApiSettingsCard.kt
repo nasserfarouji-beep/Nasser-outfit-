@@ -99,6 +99,7 @@ fun ApiSettingsCard(
 
                 // Active engine status pill
                 val pillText = when {
+                    apiConfig.isFirebaseMissingFallback -> "DEMO FALLBACK"
                     apiConfig.isUsingDemoFallback -> "DEMO FALLBACK"
                     apiConfig.provider == TryOnProvider.FIREBASE_AI -> "KEYLESS"
                     else -> "ENCRYPTED"
@@ -162,7 +163,11 @@ fun ApiSettingsCard(
 
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = selectedProvider.description,
+                text = if (selectedProvider == TryOnProvider.FIREBASE_AI && !apiConfig.firebaseAvailable) {
+                    "Firebase config (google-services.json) is missing in this build — Demo Preview fallback will be used automatically until configured."
+                } else {
+                    selectedProvider.description
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)
             )

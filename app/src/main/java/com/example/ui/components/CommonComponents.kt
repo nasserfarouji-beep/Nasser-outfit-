@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -200,6 +201,7 @@ fun PhotoSourceBottomSheet(
     subtitle: String,
     onTakePhoto: () -> Unit,
     onPickGallery: () -> Unit,
+    onImportFromInternet: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     ModalBottomSheet(
@@ -242,7 +244,7 @@ fun PhotoSourceBottomSheet(
             ) {
                 Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(modifier = Modifier.width(10.dp))
-                Text("Capture with Camera", style = MaterialTheme.typography.labelLarge)
+                Text("Take Photo (Camera)", style = MaterialTheme.typography.labelLarge)
             }
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -267,10 +269,40 @@ fun PhotoSourceBottomSheet(
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
-                    "Choose from Gallery",
+                    "Pick from Gallery",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface
                 )
+            }
+
+            if (onImportFromInternet != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        onImportFromInternet()
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .testTag("source_sheet_internet_button")
+                ) {
+                    Icon(
+                        Icons.Filled.Public,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        "Import from Internet (Web / URL)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
         }
     }

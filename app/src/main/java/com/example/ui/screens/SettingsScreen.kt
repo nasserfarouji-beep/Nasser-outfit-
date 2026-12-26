@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.BuildConfig
 import com.example.data.ai.ApiConfigSnapshot
+import com.example.data.ai.FirebaseInitStatus
 import com.example.data.ai.TryOnProvider
 import com.example.data.ai.VirtualTryOnService
 import com.example.data.local.BasePhotoEntity
@@ -81,6 +82,7 @@ fun SettingsScreen(
     activeBasePhoto: BasePhotoEntity?,
     preferences: UserPreferences,
     apiConfig: ApiConfigSnapshot,
+    firebaseStatus: FirebaseInitStatus = FirebaseInitStatus(isInitialized = true),
     connectionTestState: ConnectionTestUiState,
     storageBytes: Long,
     isOnline: Boolean,
@@ -386,6 +388,7 @@ fun SettingsScreen(
                     )
                     Text(
                         text = when {
+                            apiConfig.isFirebaseMissingFallback -> "Demo Fallback · Firebase config missing"
                             apiConfig.isUsingDemoFallback -> "Demo Mode · Works offline locally"
                             isOnline -> "Connected · Ready for ${apiConfig.provider.displayName}"
                             else -> "Offline · Local wardrobe & Demo Preview available"
@@ -411,14 +414,18 @@ fun SettingsScreen(
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         val headline = when {
+                            apiConfig.isFirebaseMissingFallback ->
+                                "Active engine: Demo Preview fallback (Firebase config missing in this build)."
                             apiConfig.isUsingDemoFallback ->
                                 "Active engine: Demo Mode simulation (${apiConfig.provider.displayName} has no API key configured)."
                             apiConfig.provider == TryOnProvider.FIREBASE_AI ->
-                                "Active engine: Firebase AI Logic & App Check — no API key required."
+                                "Active engine: Firebase AI Logic & App Check — project ${firebaseStatus.projectId.ifBlank { "ready" }}."
                             else ->
                                 "Active engine: ${apiConfig.provider.displayName} REST (${apiConfig.keySourceLabel})."
                         }
                         val detail = when {
+                            apiConfig.isFirebaseMissingFallback ->
+                                "Switch to a direct REST API key above or stay in Demo Preview. Include app/google-services.json when building for Firebase AI."
                             apiConfig.isUsingDemoFallback ->
                                 "Add a REST API key above or switch to Firebase AI for live photorealistic rendering."
                             apiConfig.provider == TryOnProvider.FIREBASE_AI ->

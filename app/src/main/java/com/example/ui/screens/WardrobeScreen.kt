@@ -1,9 +1,12 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -39,6 +43,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +58,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -60,6 +66,12 @@ import com.example.data.local.WardrobeItemEntity
 import com.example.data.model.ActiveOutfitSelection
 import com.example.data.model.StyleTag
 import com.example.data.model.WardrobeCategory
+import com.example.data.web.BulkImportMatcher
+import com.example.data.web.BulkImportUiState
+import com.example.data.web.BulkSelectionState
+import com.example.data.web.WebCatalogItem
+import com.example.data.web.WebImageImporter
+import com.example.ui.components.BulkImportActionBar
 import com.example.ui.components.EditorialEmptyState
 import com.example.ui.components.WardrobeItemDetailSheet
 import com.example.ui.state.AtelierViewModel
@@ -72,18 +84,68 @@ fun WardrobeScreen(
     selectedStyleTag: StyleTag,
     searchQuery: String,
     selectedOutfit: ActiveOutfitSelection,
+    availableCatalogItems: List<WebCatalogItem> = WebImageImporter.CURATED_FALLBACK_ITEMS,
+    bulkImportState: BulkImportUiState = BulkImportUiState.Idle,
     onSelectCategory: (WardrobeCategory) -> Unit,
     onSelectStyleTag: (StyleTag) -> Unit,
     onSearchChange: (String) -> Unit,
     onAddItemClick: (WardrobeCategory) -> Unit,
+    onDownloadAllSection: (List<WebCatalogItem>, String, WardrobeCategory, StyleTag) -> Unit = { _, _, _, _ -> },
+    onCancelBulkImport: () -> Unit = {},
+    onDismissBulkSummary: () -> Unit = {},
     onToggleItemForTryOn: (WardrobeItemEntity) -> Unit,
     onDeleteItem: (WardrobeItemEntity) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
     var detailItem by remember { mutableStateOf<WardrobeItemEntity?>(null) }
+    var sectionSelection by remember { mutableStateOf(BulkSelectionState()) }
 
     val selectedIds = remember(selectedOutfit) {
         selectedOutfit.selectedItems.map { it.id }.toSet()
+    }
+
+    val existingSourceKeys = remember(items) {
+        BulkImportMatcher.buildExistingSourceKeys(items)
+    }
+
+    val sectionDownloadableItems = remember(availableCatalogItems, selectedCategory, selectedStyleTag) {
+        BulkImportMatcher.filterForWardrobeSection(
+            pool = availableCatalogItems,
+            category = selectedCategory,
+            styleTag = selectedStyleTag
+        )
+    }
+
+    val availableSectionKeys = remember(sectionDownloadableItems) {
+        sectionDownloadableItems.map { BulkImportMatcher.sourceKeyFor(it) }
+    }
+
+    LaunchedEffect(availableSectionKeys) {
+        sectionSelection = sectionSelection.pruneTo(availableSectionKeys)
+    }
+
+    LaunchedEffect(bulkImportState) {
+        if (bulkImportState is BulkImportUiState.Finished) {
+            sectionSelection = sectionSelection.exit()
+        }
+    }
+
+    val selectedSectionItems = remember(sectionDownloadableItems, sectionSelection.selectedKeys) {
+        sectionSelection.filterSelected(sectionDownloadableItems)
+    }
+
+    val alreadySavedCount = remember(sectionDownloadableItems, existingSourceKeys) {
+        sectionDownloadableItems.count { BulkImportMatcher.isDuplicate(it, existingSourceKeys) }
+    }
+
+    val sectionFilterLabel = remember(selectedCategory, selectedStyleTag) {
+        when {
+            selectedCategory != WardrobeCategory.ALL && selectedStyleTag != StyleTag.ALL ->
+                "${selectedStyleTag.label} ${selectedCategory.label}"
+            selectedCategory != WardrobeCategory.ALL -> selectedCategory.label
+            selectedStyleTag != StyleTag.ALL -> selectedStyleTag.label
+            else -> "Wardrobe"
+        }
     }
 
     val filteredItems by remember(items, selectedCategory, selectedStyleTag, searchQuery) {
@@ -287,6 +349,114 @@ fun WardrobeScreen(
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
+
+                // Context-aware bulk "Import Selected (N)" / "Download All (M)" button with multi-select controls
+                val showBulkBar = sectionDownloadableItems.isNotEmpty() || bulkImportState !is BulkImportUiState.Idle
+                if (showBulkBar) {
+                    val remaining = (sectionDownloadableItems.size - alreadySavedCount).coerceAtLeast(0)
+                    val supportingText = when {
+                        sectionDownloadableItems.isEmpty() -> null
+                        sectionSelection.isSelectionMode ->
+                            "Tap or long-press pieces below to pick which items to import · Max 1024px"
+                        alreadySavedCount == sectionDownloadableItems.size ->
+                            "All ${sectionDownloadableItems.size} $sectionFilterLabel items are already saved"
+                        alreadySavedCount > 0 ->
+                            "$remaining new · $alreadySavedCount already saved (skipped automatically)"
+                        else ->
+                            "Tap Select to choose specific items, or download all (max 1024px)"
+                    }
+                    BulkImportActionBar(
+                        buttonLabel = "Download All $sectionFilterLabel (${sectionDownloadableItems.size})",
+                        supportingText = supportingText,
+                        itemCount = sectionDownloadableItems.size,
+                        bulkState = bulkImportState,
+                        isSelectionMode = sectionSelection.isSelectionMode && sectionDownloadableItems.isNotEmpty(),
+                        selectedCount = selectedSectionItems.size,
+                        isAllSelected = sectionSelection.isAllSelected(availableSectionKeys),
+                        onToggleSelectionMode = {
+                            if (sectionDownloadableItems.isNotEmpty() && bulkImportState !is BulkImportUiState.Running) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                sectionSelection = sectionSelection.toggleSelectionMode()
+                            }
+                        },
+                        onToggleSelectAll = {
+                            if (availableSectionKeys.isNotEmpty()) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                sectionSelection = sectionSelection.toggleSelectAll(availableSectionKeys)
+                            }
+                        },
+                        onImportAllDirectly = {
+                            if (sectionDownloadableItems.isNotEmpty() && bulkImportState !is BulkImportUiState.Running) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                sectionSelection = sectionSelection.selectAll(availableSectionKeys)
+                                onDownloadAllSection(
+                                    sectionDownloadableItems,
+                                    sectionFilterLabel,
+                                    selectedCategory,
+                                    selectedStyleTag
+                                )
+                            }
+                        },
+                        onStartBulkImport = {
+                            if (sectionDownloadableItems.isNotEmpty() && bulkImportState !is BulkImportUiState.Running) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                val batch = if (selectedSectionItems.isNotEmpty()) {
+                                    selectedSectionItems
+                                } else {
+                                    sectionDownloadableItems
+                                }
+                                onDownloadAllSection(
+                                    batch,
+                                    sectionFilterLabel,
+                                    selectedCategory,
+                                    selectedStyleTag
+                                )
+                            }
+                        },
+                        onCancelBulkImport = onCancelBulkImport,
+                        onDismissSummary = onDismissBulkSummary,
+                        testTagPrefix = "wardrobe_bulk_download",
+                        modifier = Modifier
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = 10.dp)
+                    )
+
+                    AnimatedVisibility(
+                        visible = sectionSelection.isSelectionMode &&
+                            sectionDownloadableItems.isNotEmpty() &&
+                            bulkImportState !is BulkImportUiState.Running
+                    ) {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp)
+                                .testTag("wardrobe_section_selectable_strip")
+                        ) {
+                            items(sectionDownloadableItems, key = { it.id }) { catalogItem ->
+                                val key = BulkImportMatcher.sourceKeyFor(catalogItem)
+                                val isChecked = key in sectionSelection.selectedKeys
+                                val isAlreadySaved = key in existingSourceKeys ||
+                                    BulkImportMatcher.isDuplicate(catalogItem, existingSourceKeys)
+                                SectionSelectableCatalogCard(
+                                    item = catalogItem,
+                                    isSelected = isChecked,
+                                    isAlreadySaved = isAlreadySaved,
+                                    onToggle = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        sectionSelection = sectionSelection.toggleItem(key)
+                                    },
+                                    onLongPress = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        sectionSelection = sectionSelection.enterWith(key)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline, thickness = 0.5.dp)
             }
 
@@ -367,7 +537,7 @@ fun WardrobeScreen(
         ) {
             Icon(
                 Icons.Filled.Add,
-                contentDescription = "Add wardrobe item via camera or gallery",
+                contentDescription = "Add wardrobe item via camera, gallery, or internet",
                 modifier = Modifier.size(26.dp)
             )
         }
@@ -518,6 +688,109 @@ private fun WardrobeGridCard(
                 Text(
                     text = sub,
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SectionSelectableCatalogCard(
+    item: WebCatalogItem,
+    isSelected: Boolean,
+    isAlreadySaved: Boolean,
+    onToggle: () -> Unit,
+    onLongPress: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (isSelected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        border = BorderStroke(
+            width = if (isSelected) 2.dp else 1.dp,
+            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+        ),
+        modifier = Modifier
+            .width(124.dp)
+            .combinedClickable(
+                onClick = onToggle,
+                onLongClick = onLongPress
+            )
+            .testTag("wardrobe_section_selectable_${item.id}")
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(82.dp)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                AsyncImage(
+                    model = item.localDrawableRes ?: item.imageUrl,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                if (isAlreadySaved) {
+                    Surface(
+                        color = Color(0xCC0E0E11),
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(6.dp)
+                    ) {
+                        Text(
+                            text = "Saved",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isSelected) MaterialTheme.colorScheme.primary else Color(0xB80E0E11)
+                        )
+                        .border(
+                            width = 1.5.dp,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.7f),
+                            shape = CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isSelected) {
+                        Icon(
+                            Icons.Filled.Check,
+                            contentDescription = "Selected for import",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+            Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = StyleTag.fromId(item.suggestedStyleTag.id).label,
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

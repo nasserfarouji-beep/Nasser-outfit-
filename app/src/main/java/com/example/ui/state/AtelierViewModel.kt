@@ -10,6 +10,8 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.ai.ApiConfigSnapshot
 import com.example.data.ai.ConnectionTestResult
+import com.example.data.ai.FirebaseInitStatus
+import com.example.data.ai.FirebaseNotConfiguredException
 import com.example.data.ai.TryOnApiException
 import com.example.data.ai.TryOnProvider
 import com.example.data.local.BasePhotoEntity
@@ -26,9 +28,26 @@ import com.example.data.model.UserPreferences
 import com.example.data.model.WardrobeCategory
 import com.example.data.network.NetworkMonitor
 import com.example.data.repository.AtelierRepository
+import com.example.data.web.BulkImportMatcher
+import com.example.data.web.BulkImportUiState
+import com.example.data.web.DownloadedWebImage
+import com.example.data.web.WebCatalogItem
+import com.example.data.web.WebImageImportException
+import com.example.data.web.WebImageImporter
+import com.example.data.web.WebSearchConfig
+import com.example.data.web.WebSearchProvider
+import com.example.ui.components.UrlPreviewUiState
 import com.google.firebase.ai.type.QuotaExceededException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -64,7 +83,23 @@ class AtelierViewModel(
 
     val isOnline: StateFlow<Boolean> = networkMonitor.isOnline
 
-    val apiConfig: StateFlow<ApiConfigSnapshot> = repository.apiConfigSnapshot
+    val firebaseStatus: StateFlow<FirebaseInitStatus> = repository.firebaseStatus
+
+    val apiConfig: StateFlow<ApiConfigSnapshot> = combine(
+        repository.apiConfigSnapshot,
+        repository.firebaseStatus
+    ) { config, fbStatus ->
+        val fbReady = fbStatus.isInitialized
+        val resolvedSource = when {
+            config.provider == TryOnProvider.FIREBASE_AI && !fbReady -> "Firebase Not Configured (Demo Fallback)"
+            config.provider == TryOnProvider.FIREBASE_AI && fbReady -> "App Check (Keyless)"
+            else -> config.keySourceLabel
+        }
+        config.copy(
+            firebaseAvailable = fbReady,
+            keySourceLabel = resolvedSource
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), repository.apiConfigSnapshot.value)
 
     private val _connectionTestState = MutableStateFlow<ConnectionTestUiState>(ConnectionTestUiState.Idle)
     val connectionTestState: StateFlow<ConnectionTestUiState> = _connectionTestState.asStateFlow()
@@ -99,6 +134,38 @@ class AtelierViewModel(
 
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
+
+    private val _tryOnErrorEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val tryOnErrorEvents: SharedFlow<String> = _tryOnErrorEvents.asSharedFlow()
+
+    // Import from Internet state
+    val webSearchConfig: StateFlow<WebSearchConfig> = repository.webSearchConfig
+
+    private val _urlPreviewState = MutableStateFlow<UrlPreviewUiState>(UrlPreviewUiState.Idle)
+    val urlPreviewState: StateFlow<UrlPreviewUiState> = _urlPreviewState.asStateFlow()
+
+    private val _webSearchResults = MutableStateFlow<List<WebCatalogItem>>(WebImageImporter.CURATED_FALLBACK_ITEMS)
+    val webSearchResults: StateFlow<List<WebCatalogItem>> = _webSearchResults.asStateFlow()
+
+    private val _isSearchingWeb = MutableStateFlow(false)
+    val isSearchingWeb: StateFlow<Boolean> = _isSearchingWeb.asStateFlow()
+
+    private val _webSearchIsFallback = MutableStateFlow(true)
+    val webSearchIsFallback: StateFlow<Boolean> = _webSearchIsFallback.asStateFlow()
+
+    private val _webSearchProviderLabel = MutableStateFlow("Curated Catalog")
+    val webSearchProviderLabel: StateFlow<String> = _webSearchProviderLabel.asStateFlow()
+
+    private val _webSearchNotice = MutableStateFlow<String?>(null)
+    val webSearchNotice: StateFlow<String?> = _webSearchNotice.asStateFlow()
+
+    private val _downloadingWebItemId = MutableStateFlow<String?>(null)
+    val downloadingWebItemId: StateFlow<String?> = _downloadingWebItemId.asStateFlow()
+
+    private val _bulkImportState = MutableStateFlow<BulkImportUiState>(BulkImportUiState.Idle)
+    val bulkImportState: StateFlow<BulkImportUiState> = _bulkImportState.asStateFlow()
+
+    private var bulkImportJob: Job? = null
 
     private var hasInitializedSelection = false
 
@@ -287,10 +354,11 @@ class AtelierViewModel(
             emitMessage("Select at least one wardrobe piece to try on.")
             return
         }
-        val willRunDemo = repository.isCurrentlyDemoFallback()
+        val currentConfig = apiConfig.value
+        val willRunDemo = repository.isCurrentlyDemoFallback() || currentConfig.isUsingDemoFallback
         if (!willRunDemo && !networkMonitor.checkCurrentlyOnline()) {
             _tryOnState.value = TryOnUiState.Error(
-                message = "You're offline. Reconnect for live AI try-on, or switch to Demo Mode in Settings to preview locally.",
+                message = "You're offline. Reconnect for live AI try-on, or switch to Demo Preview.",
                 isOffline = true
             )
             emitMessage("No internet connection.")
@@ -298,19 +366,21 @@ class AtelierViewModel(
         }
 
         val currentPrefs = preferences.value
-        val activeProvider = apiConfig.value.provider.displayName
+        val activeProvider = currentConfig.provider.displayName
+        val isFirebaseFallback = currentConfig.isFirebaseMissingFallback
         viewModelScope.launch {
-            val loadingText = if (willRunDemo) {
-                "Building Demo Preview (${outfit.count} piece(s))…"
-            } else {
-                "Fitting ${outfit.count} piece(s) via $activeProvider…"
+            val loadingText = when {
+                isFirebaseFallback -> "Firebase unavailable — building Demo Preview…"
+                willRunDemo -> "Building Demo Preview (${outfit.count} piece(s))…"
+                else -> "Compressing & sending base photo + ${outfit.count} item(s) to $activeProvider…"
             }
             _tryOnState.value = TryOnUiState.Loading(loadingText)
             try {
                 val runResult = repository.runVirtualTryOn(
                     basePhoto = base,
                     items = outfit.selectedItems,
-                    fitPreference = currentPrefs.fitPreference
+                    fitPreference = currentPrefs.fitPreference,
+                    forceDemoMode = isFirebaseFallback
                 )
                 val currentNote = (_styleNoteState.value as? StyleNoteUiState.Ready)?.note
                 _tryOnState.value = TryOnUiState.Success(
@@ -322,31 +392,48 @@ class AtelierViewModel(
                     isDemoPreview = runResult.isDemoMode,
                     providerLabel = runResult.providerName
                 )
-                if (runResult.isDemoMode) {
-                    emitMessage("Demo Preview ready — add an API key or use Firebase AI for live rendering.")
-                } else {
-                    requestStyleNote(outfit.selectedItems, currentPrefs.fitPreference, silent = true)
+                when {
+                    isFirebaseFallback -> emitMessage(
+                        "Firebase AI isn't configured — showing Demo Preview. Switch engine or add a REST key in Settings."
+                    )
+                    runResult.isDemoMode -> emitMessage(
+                        "Demo Preview ready — add a REST API key in Settings for live rendering."
+                    )
+                    currentConfig.provider == TryOnProvider.FIREBASE_AI && firebaseStatus.value.isInitialized ->
+                        requestStyleNote(
+                            outfit.selectedItems,
+                            currentPrefs.fitPreference,
+                            silent = true
+                        )
                 }
+            } catch (e: FirebaseNotConfiguredException) {
+                Log.w(TAG, "Firebase not configured; falling back smoothly to Demo Preview", e)
+                previewInDemoMode(
+                    customNotice = "Firebase AI isn't configured — showing Demo Preview. Switch engine or add a REST key in Settings."
+                )
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Try-on generation timed out", e)
-                _tryOnState.value = TryOnUiState.Error(
-                    "Virtual try-on timed out after 60s. Please retry with fewer pieces or a stronger connection."
-                )
+                val msg = "Virtual try-on timed out after 60s. Please retry with fewer pieces or a stronger connection."
+                _tryOnState.value = TryOnUiState.Error(msg)
+                _tryOnErrorEvents.tryEmit(msg)
             } catch (e: QuotaExceededException) {
                 Log.e(TAG, "Try-on quota exceeded", e)
-                _tryOnState.value = TryOnUiState.Error(
-                    "AI generation quota reached (HTTP 429). Please try again shortly."
-                )
+                val msg = "AI generation quota reached (HTTP 429). Please try again shortly."
+                _tryOnState.value = TryOnUiState.Error(msg)
+                _tryOnErrorEvents.tryEmit(msg)
             } catch (e: TryOnApiException) {
                 Log.e(TAG, "REST try-on failed (HTTP ${e.httpCode})", e)
-                _tryOnState.value = TryOnUiState.Error(e.message)
+                val msg = e.message.ifBlank { "REST try-on failed. Please retry." }
+                _tryOnState.value = TryOnUiState.Error(msg)
+                _tryOnErrorEvents.tryEmit(msg)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Try-on generation failed", e)
-                _tryOnState.value = TryOnUiState.Error(
-                    e.localizedMessage ?: "Virtual try-on failed. Please try again."
-                )
+                val msg = e.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: "Virtual try-on failed. Please try again."
+                _tryOnState.value = TryOnUiState.Error(msg)
+                _tryOnErrorEvents.tryEmit(msg)
             }
         }
     }
@@ -354,7 +441,7 @@ class AtelierViewModel(
     /**
      * One-tap local preview simulation that leaves the user's saved provider & API key untouched.
      */
-    fun previewInDemoMode() {
+    fun previewInDemoMode(customNotice: String? = null) {
         val base = activeBasePhoto.value ?: run {
             emitMessage("Add or choose a base photo first.")
             return
@@ -383,16 +470,40 @@ class AtelierViewModel(
                     isDemoPreview = true,
                     providerLabel = runResult.providerName
                 )
-                emitMessage("Local Demo Preview ready.")
+                emitMessage(customNotice ?: "Local Demo Preview ready.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Demo preview failed", e)
-                _tryOnState.value = TryOnUiState.Error(
-                    e.localizedMessage ?: "Could not render Demo Preview."
-                )
+                val msg = e.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: "Could not render Demo Preview."
+                _tryOnState.value = TryOnUiState.Error(msg)
+                _tryOnErrorEvents.tryEmit(msg)
             }
         }
+    }
+
+    fun switchTryOnProvider(provider: TryOnProvider) {
+        repository.selectProvider(provider)
+        _connectionTestState.value = ConnectionTestUiState.Idle
+        if (_tryOnState.value is TryOnUiState.Error) {
+            _tryOnState.value = TryOnUiState.Idle
+        }
+        val message = when {
+            provider == TryOnProvider.FIREBASE_AI && !firebaseStatus.value.isInitialized ->
+                "Firebase AI selected (not configured in this build — Demo Preview fallback active)."
+            provider == TryOnProvider.DEMO_MODE ->
+                "Switched to Demo Preview mode."
+            provider.requiresApiKey && !apiConfig.value.hasValidRestKey ->
+                "Switched to ${provider.displayName}. Paste your API key in Settings."
+            else ->
+                "Switched to ${provider.displayName}."
+        }
+        emitMessage(message)
+    }
+
+    fun switchToRestProvider() {
+        switchTryOnProvider(repository.getLastConfiguredRestProvider())
     }
 
     fun saveApiSettings(
@@ -403,11 +514,19 @@ class AtelierViewModel(
     ) {
         repository.saveApiSettings(provider, apiKey, baseUrl, modelId)
         _connectionTestState.value = ConnectionTestUiState.Idle
+        if (_tryOnState.value is TryOnUiState.Error) {
+            _tryOnState.value = TryOnUiState.Idle
+        }
         emitMessage(
-            if (provider.requiresApiKey && apiKey.isBlank()) {
-                "Saved. No key entered — Demo Mode fallback active."
-            } else {
-                "API settings saved securely."
+            when {
+                provider == TryOnProvider.FIREBASE_AI && !firebaseStatus.value.isInitialized ->
+                    "Saved. Firebase config missing — Demo Preview fallback remains active."
+                provider.requiresApiKey && apiKey.isBlank() ->
+                    "Saved. No key entered — Demo Mode fallback active."
+                provider == TryOnProvider.DEMO_MODE ->
+                    "Demo Mode active."
+                else ->
+                    "API settings saved securely."
             }
         )
     }
@@ -449,6 +568,14 @@ class AtelierViewModel(
             if (!silent) emitMessage("Select pieces first to get styling notes.")
             return
         }
+        if (!firebaseStatus.value.isInitialized) {
+            if (!silent) {
+                _styleNoteState.value = StyleNoteUiState.Error(
+                    "Style Notes need Firebase AI configuration (google-services.json)."
+                )
+            }
+            return
+        }
         if (!networkMonitor.checkCurrentlyOnline()) {
             if (!silent) emitMessage("Reconnect to get AI style notes.")
             return
@@ -462,6 +589,14 @@ class AtelierViewModel(
                 val tryOn = _tryOnState.value
                 if (tryOn is TryOnUiState.Success) {
                     _tryOnState.value = tryOn.copy(styleNote = note)
+                }
+            } catch (e: FirebaseNotConfiguredException) {
+                if (!silent) {
+                    _styleNoteState.value = StyleNoteUiState.Error(
+                        "Style Notes need Firebase AI configuration."
+                    )
+                } else {
+                    _styleNoteState.value = StyleNoteUiState.Idle
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -676,6 +811,347 @@ class AtelierViewModel(
             repository.deleteWardrobeItem(item)
             refreshStorageSize()
             emitMessage("Removed from wardrobe.")
+        }
+    }
+
+    fun loadWebUrlPreview(rawUrl: String) {
+        if (!networkMonitor.checkCurrentlyOnline()) {
+            val msg = "You're offline. Reconnect to download images from the internet."
+            _urlPreviewState.value = UrlPreviewUiState.Error(msg)
+            emitMessage(msg)
+            return
+        }
+        viewModelScope.launch {
+            _urlPreviewState.value = UrlPreviewUiState.Loading
+            try {
+                val downloaded = repository.downloadWebImage(rawUrl)
+                _urlPreviewState.value = UrlPreviewUiState.Ready(downloaded)
+            } catch (e: WebImageImportException) {
+                _urlPreviewState.value = UrlPreviewUiState.Error(e.message)
+                emitMessage(e.message)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Unexpected error downloading web image", e)
+                val msg = e.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: "Could not download image from that URL."
+                _urlPreviewState.value = UrlPreviewUiState.Error(msg)
+                emitMessage(msg)
+            }
+        }
+    }
+
+    fun clearUrlPreview() {
+        _urlPreviewState.value = UrlPreviewUiState.Idle
+    }
+
+    fun searchOnlineItems(query: String) {
+        viewModelScope.launch {
+            _isSearchingWeb.value = true
+            try {
+                val response = repository.searchOnlineItems(
+                    query = query,
+                    isOnline = networkMonitor.checkCurrentlyOnline()
+                )
+                _webSearchResults.value = response.items
+                _webSearchIsFallback.value = response.isFallback
+                _webSearchProviderLabel.value = response.providerLabel
+                _webSearchNotice.value = response.notice
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Web search failed", e)
+                _webSearchResults.value = WebImageImporter.CURATED_FALLBACK_ITEMS
+                _webSearchIsFallback.value = true
+                _webSearchProviderLabel.value = "Curated Catalog"
+                _webSearchNotice.value = "Search unavailable — showing curated samples."
+            } finally {
+                _isSearchingWeb.value = false
+            }
+        }
+    }
+
+    fun saveWebSearchSettings(provider: WebSearchProvider, apiKey: String, baseUrl: String) {
+        repository.saveWebSearchSettings(provider, apiKey, baseUrl)
+        emitMessage(
+            if (apiKey.isBlank()) "Using built-in curated catalog."
+            else "Search API key saved securely for ${provider.displayName}."
+        )
+        searchOnlineItems("")
+    }
+
+    fun clearWebSearchKey() {
+        repository.clearWebSearchKey()
+        emitMessage("Search API key cleared — using curated samples.")
+        searchOnlineItems("")
+    }
+
+    fun downloadCatalogItemForImport(
+        item: WebCatalogItem,
+        onReady: (DownloadedWebImage?) -> Unit
+    ) {
+        if (item.localDrawableRes != null) {
+            onReady(null)
+            return
+        }
+        if (!networkMonitor.checkCurrentlyOnline()) {
+            emitMessage("Offline — reconnect to download this online image.")
+            return
+        }
+        viewModelScope.launch {
+            _downloadingWebItemId.value = item.id
+            try {
+                val downloaded = repository.downloadWebImage(item.imageUrl)
+                onReady(downloaded)
+            } catch (e: WebImageImportException) {
+                emitMessage(e.message)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed downloading catalog item", e)
+                emitMessage("Could not download that image. Please try another item.")
+            } finally {
+                _downloadingWebItemId.value = null
+            }
+        }
+    }
+
+    fun addWardrobeItemFromBitmap(
+        bitmap: android.graphics.Bitmap,
+        name: String,
+        category: WardrobeCategory,
+        subType: String,
+        styleTag: StyleTag,
+        colorTag: String,
+        brandTag: String,
+        notes: String
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                val saved = repository.addWardrobeItemFromBitmap(
+                    bitmap, name, category, subType, styleTag, colorTag, brandTag, notes, preferences.value
+                )
+                refreshStorageSize()
+                emitMessage("Imported to ${category.label} (${formatKb(saved.fileSizeBytes)}) — saved offline.")
+            }.onFailure {
+                Log.e(TAG, "Failed saving imported web bitmap", it)
+                emitMessage("Could not save imported image locally.")
+            }.also {
+                if (!bitmap.isRecycled) bitmap.recycle()
+            }
+        }
+    }
+
+    fun addWardrobeItemFromDrawable(
+        drawableResId: Int,
+        name: String,
+        category: WardrobeCategory,
+        subType: String,
+        styleTag: StyleTag,
+        colorTag: String,
+        brandTag: String,
+        notes: String
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                val saved = repository.addWardrobeItemFromDrawable(
+                    drawableResId, name, category, subType, styleTag, colorTag, brandTag, notes, preferences.value
+                )
+                refreshStorageSize()
+                emitMessage("Imported to ${category.label} (${formatKb(saved.fileSizeBytes)}) — saved offline.")
+            }.onFailure {
+                Log.e(TAG, "Failed saving curated catalog drawable", it)
+                emitMessage("Could not save catalog item locally.")
+            }
+        }
+    }
+
+    /**
+     * Downloads and saves a batch of online or curated catalog items with controlled concurrency (max 2),
+     * skipping duplicates already in the Wardrobe and continuing gracefully if individual items fail.
+     */
+    fun startBulkImport(
+        items: List<WebCatalogItem>,
+        sectionLabel: String,
+        fallbackCategory: WardrobeCategory = WardrobeCategory.TOPS,
+        fallbackStyleTag: StyleTag = StyleTag.CASUAL
+    ) {
+        if (items.isEmpty()) {
+            emitMessage("No items available to import in $sectionLabel.")
+            return
+        }
+        if (bulkImportJob?.isActive == true) {
+            emitMessage("A batch import is already running.")
+            return
+        }
+
+        val hasRemoteItems = items.any { it.localDrawableRes == null && it.imageUrl.isNotBlank() }
+        if (hasRemoteItems && !networkMonitor.checkCurrentlyOnline()) {
+            val msg = "You're offline. Reconnect to download remote items."
+            emitMessage(msg)
+            if (items.none { it.localDrawableRes != null }) return
+        }
+
+        val prefsSnapshot = preferences.value
+        val existingKeys = BulkImportMatcher.buildExistingSourceKeys(wardrobeItems.value)
+        val total = items.size
+
+        bulkImportJob = viewModelScope.launch {
+            val stateMutex = Mutex()
+            val seenKeys = existingKeys.toMutableSet()
+            val semaphore = Semaphore(permits = 2)
+
+            var completed = 0
+            var imported = 0
+            var skipped = 0
+            var failed = 0
+            var cancelled = false
+
+            _bulkImportState.value = BulkImportUiState.Running(
+                sectionLabel = sectionLabel,
+                total = total,
+                completed = 0,
+                imported = 0,
+                skipped = 0,
+                failed = 0,
+                currentItemTitle = items.first().title
+            )
+
+            try {
+                supervisorScope {
+                    items.map { item ->
+                        async {
+                            semaphore.withPermit {
+                                val resolvedCat = BulkImportMatcher.resolveCategory(item, fallbackCategory)
+                                val resolvedStyle = BulkImportMatcher.resolveStyleTag(item, fallbackStyleTag)
+                                val duplicate = stateMutex.withLock {
+                                    if (BulkImportMatcher.isDuplicate(item, seenKeys)) {
+                                        true
+                                    } else {
+                                        seenKeys.add(BulkImportMatcher.sourceKeyFor(item))
+                                        seenKeys.add(BulkImportMatcher.nameCategoryKey(item.title, resolvedCat.id))
+                                        false
+                                    }
+                                }
+
+                                if (duplicate) {
+                                    stateMutex.withLock {
+                                        skipped++
+                                        completed++
+                                        _bulkImportState.value = BulkImportUiState.Running(
+                                            sectionLabel = sectionLabel,
+                                            total = total,
+                                            completed = completed,
+                                            imported = imported,
+                                            skipped = skipped,
+                                            failed = failed,
+                                            currentItemTitle = "Skipped: ${item.title}"
+                                        )
+                                    }
+                                    return@withPermit
+                                }
+
+                                stateMutex.withLock {
+                                    _bulkImportState.value = BulkImportUiState.Running(
+                                        sectionLabel = sectionLabel,
+                                        total = total,
+                                        completed = completed,
+                                        imported = imported,
+                                        skipped = skipped,
+                                        failed = failed,
+                                        currentItemTitle = item.title
+                                    )
+                                }
+
+                                val itemNotes = BulkImportMatcher.sourceTagForNotes(item)
+                                val savedOk = try {
+                                    if (item.localDrawableRes != null) {
+                                        repository.addWardrobeItemFromDrawable(
+                                            drawableResId = item.localDrawableRes,
+                                            name = item.title,
+                                            category = resolvedCat,
+                                            subType = item.suggestedSubType,
+                                            styleTag = resolvedStyle,
+                                            colorTag = item.suggestedColor,
+                                            brandTag = item.suggestedBrand,
+                                            notes = itemNotes,
+                                            prefs = prefsSnapshot
+                                        )
+                                    } else {
+                                        val downloaded = repository.downloadWebImage(
+                                            rawUrl = item.imageUrl,
+                                            maxDimensionPx = WebImageImporter.MAX_IMPORT_DIMENSION_PX
+                                        )
+                                        try {
+                                            repository.addWardrobeItemFromBitmap(
+                                                bitmap = downloaded.bitmap,
+                                                name = item.title,
+                                                category = resolvedCat,
+                                                subType = item.suggestedSubType,
+                                                styleTag = resolvedStyle,
+                                                colorTag = item.suggestedColor,
+                                                brandTag = item.suggestedBrand,
+                                                notes = itemNotes,
+                                                prefs = prefsSnapshot
+                                            )
+                                        } finally {
+                                            if (!downloaded.bitmap.isRecycled) {
+                                                downloaded.bitmap.recycle()
+                                            }
+                                        }
+                                    }
+                                    true
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    Log.w(TAG, "Bulk import failed for '${item.title}'", e)
+                                    false
+                                }
+
+                                stateMutex.withLock {
+                                    if (savedOk) imported++ else failed++
+                                    completed++
+                                    _bulkImportState.value = BulkImportUiState.Running(
+                                        sectionLabel = sectionLabel,
+                                        total = total,
+                                        completed = completed,
+                                        imported = imported,
+                                        skipped = skipped,
+                                        failed = failed,
+                                        currentItemTitle = item.title
+                                    )
+                                }
+                            }
+                        }
+                    }.awaitAll()
+                }
+            } catch (e: CancellationException) {
+                cancelled = true
+                throw e
+            } finally {
+                val summary = BulkImportUiState.Finished(
+                    sectionLabel = sectionLabel,
+                    total = total,
+                    imported = imported,
+                    skipped = skipped,
+                    failed = failed,
+                    cancelled = cancelled
+                )
+                _bulkImportState.value = summary
+                refreshStorageSize()
+                emitMessage(summary.summaryMessage())
+            }
+        }
+    }
+
+    fun cancelBulkImport() {
+        bulkImportJob?.cancel()
+        bulkImportJob = null
+    }
+
+    fun dismissBulkImportSummary() {
+        if (_bulkImportState.value is BulkImportUiState.Finished) {
+            _bulkImportState.value = BulkImportUiState.Idle
         }
     }
 

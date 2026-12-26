@@ -1,0 +1,21 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="380dp"
+    android:viewportWidth="320"
+    android:viewportHeight="380">
+    <path android:fillColor="#16161B" android:pathData="M0,0h320v380h-320z"/>
+    <path android:fillColor="#1F1F27" android:pathData="M160,190m-126,0a126,126 0,1 1,252 0a126,126 0,1 1,-252 0"/>
+    <path android:fillColor="#00000000" android:strokeColor="#33D4AF37" android:strokeWidth="1.5"
+        android:pathData="M160,190m-116,0a116,116 0,1 1,232 0a116,116 0,1 1,-232 0"/>
+    <!-- Waistband -->
+    <path android:fillColor="#202620" android:strokeColor="#4C564A" android:strokeWidth="2"
+        android:pathData="M104,70 L216,70 L218,96 L102,96 Z"/>
+    <!-- Cargo Pant Legs -->
+    <path android:fillColor="#283028" android:strokeColor="#4C564A" android:strokeWidth="2.5"
+        android:pathData="M102,96 L218,96 L236,314 L182,314 L160,164 L138,314 L84,314 Z"/>
+    <!-- Cargo Flap Pockets -->
+    <path android:fillColor="#202620" android:strokeColor="#D4AF37" android:strokeWidth="1.8"
+        android:pathData="M90,174 L126,174 L124,224 L86,224 Z M194,174 L230,174 L234,224 L196,224 Z"/>
+    <path android:strokeColor="#D4AF37" android:strokeWidth="2" android:fillColor="#00000000"
+        android:pathData="M160,74 L160,118"/>
+</vector>

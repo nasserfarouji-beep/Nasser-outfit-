@@ -1,5 +1,6 @@
 package com.example.data.ai
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
 import com.example.data.local.WardrobeItemEntity
@@ -32,10 +33,38 @@ import org.json.JSONObject
  * Uses `gemini-nano-banana-2.1` for virtual try-on editing and `gemini-4-hydrogen`
  * (with automatic `gemini-3.5-flash-lite` failover) for editorial styling notes.
  */
-class VirtualTryOnService : VirtualTryOnEngine {
+class VirtualTryOnService(
+    private val appContext: Context? = null
+) : VirtualTryOnEngine {
 
     override val providerName: String = "Firebase AI"
     override val isDemoMode: Boolean = false
+
+    private fun ensureFirebaseReady() {
+        val ready = if (appContext != null) {
+            ensureFirebaseInitialized(appContext)
+        } else {
+            FirebaseRuntimeState.status.value.isInitialized
+        }
+        if (!ready) {
+            val reason = FirebaseRuntimeState.status.value.reason.ifBlank {
+                "Firebase AI isn't configured in this build. Use Demo Preview or add a REST API key in Settings."
+            }
+            throw FirebaseNotConfiguredException(reason)
+        }
+    }
+
+    private fun wrapIfUninitialized(e: Exception): Exception {
+        val msg = e.message.orEmpty()
+        return if (e is IllegalStateException && msg.contains("Default FirebaseApp is not initialized", ignoreCase = true)) {
+            FirebaseRuntimeState.markUnavailable(
+                "Firebase config (google-services.json) is missing in this build. Use a REST API key or Demo Preview."
+            )
+            FirebaseNotConfiguredException(FirebaseRuntimeState.status.value.reason, e)
+        } else {
+            e
+        }
+    }
 
     private val tryOnImageModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
@@ -108,8 +137,15 @@ class VirtualTryOnService : VirtualTryOnEngine {
             }
         }
 
-        val response = withTimeout(TRY_ON_TIMEOUT_MS) {
-            tryOnImageModel.generateContent(prompt)
+        ensureFirebaseReady()
+        val response = try {
+            withTimeout(TRY_ON_TIMEOUT_MS) {
+                tryOnImageModel.generateContent(prompt)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw wrapIfUninitialized(e)
         }
         val imagePart = response.candidates.firstOrNull()
             ?.content?.parts?.filterIsInstance<ImagePart>()
@@ -122,6 +158,7 @@ class VirtualTryOnService : VirtualTryOnEngine {
     override suspend fun testConnection(): ConnectionTestResult {
         val startMs = System.currentTimeMillis()
         return try {
+            ensureFirebaseReady()
             val response = withTimeout(15_000L) {
                 fallbackStylistModel.generateContent("Return JSON with title='Connected', occasion='Test', harmonyScore=95, stylingNote='Ready'.")
             }
@@ -134,9 +171,15 @@ class VirtualTryOnService : VirtualTryOnEngine {
             } else {
                 ConnectionTestResult.NetworkError("Firebase AI returned an empty test response.")
             }
+        } catch (e: FirebaseNotConfiguredException) {
+            ConnectionTestResult.DemoActive(e.message)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            val wrapped = wrapIfUninitialized(e)
+            if (wrapped is FirebaseNotConfiguredException) {
+                return ConnectionTestResult.DemoActive(wrapped.message)
+            }
             Log.e(TAG, "Firebase AI connection test failed", e)
             val msg = e.localizedMessage.orEmpty()
             if (msg.contains("403", ignoreCase = true) || msg.contains("app check", ignoreCase = true)) {
@@ -164,15 +207,22 @@ class VirtualTryOnService : VirtualTryOnEngine {
             Desired fit: ${fitPreference.label} (${fitPreference.promptHint})
         """.trimIndent()
 
-        val jsonText = runWithFallback(primaryStylistModel, fallbackStylistModel) { model ->
-            val buffer = StringBuilder()
-            model.generateContentStream(prompt).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
+        ensureFirebaseReady()
+        val jsonText = try {
+            runWithFallback(primaryStylistModel, fallbackStylistModel) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(prompt).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        buffer.append(delta)
+                    }
                 }
+                buffer.toString()
             }
-            buffer.toString()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw wrapIfUninitialized(e)
         }
 
         if (jsonText.isBlank()) {

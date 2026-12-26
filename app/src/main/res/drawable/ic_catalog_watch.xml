@@ -1,0 +1,28 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="380dp"
+    android:viewportWidth="320"
+    android:viewportHeight="380">
+    <path android:fillColor="#16161B" android:pathData="M0,0h320v380h-320z"/>
+    <path android:fillColor="#1F1F27" android:pathData="M160,190m-126,0a126,126 0,1 1,252 0a126,126 0,1 1,-252 0"/>
+    <path android:fillColor="#00000000" android:strokeColor="#33D4AF37" android:strokeWidth="1.5"
+        android:pathData="M160,190m-116,0a116,116 0,1 1,232 0a116,116 0,1 1,-232 0"/>
+    <!-- Leather Watch Strap -->
+    <path android:fillColor="#0E0E12" android:strokeColor="#3F3F4C" android:strokeWidth="2"
+        android:pathData="M132,48 L188,48 L194,132 L126,132 Z M126,248 L194,248 L188,332 L132,332 Z"/>
+    <!-- Crown -->
+    <path android:fillColor="#D4AF37" android:pathData="M226,182h14v16h-14z"/>
+    <!-- Gold Case -->
+    <path android:fillColor="#D4AF37" android:pathData="M160,190m-72,0a72,72 0,1 1,144 0a72,72 0,1 1,-144 0"/>
+    <!-- Obsidian Dial -->
+    <path android:fillColor="#0A0A0D" android:pathData="M160,190m-60,0a60,60 0,1 1,120 0a60,60 0,1 1,-120 0"/>
+    <!-- Hour markers -->
+    <path android:strokeColor="#D4AF37" android:strokeWidth="3" android:fillColor="#00000000"
+        android:pathData="M160,138 L160,150 M160,230 L160,242 M108,190 L120,190 M200,190 L212,190"/>
+    <!-- Hands -->
+    <path android:strokeColor="#F5F5F7" android:strokeWidth="4" android:fillColor="#00000000"
+        android:pathData="M160,190 L160,156"/>
+    <path android:strokeColor="#D4AF37" android:strokeWidth="3" android:fillColor="#00000000"
+        android:pathData="M160,190 L186,174"/>
+    <path android:fillColor="#D4AF37" android:pathData="M160,190m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0"/>
+</vector>

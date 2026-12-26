@@ -11,7 +11,8 @@ class TryOnServiceRouter(
 ) {
     fun resolve(config: ApiConfigSnapshot): VirtualTryOnEngine = when {
         config.provider == TryOnProvider.DEMO_MODE -> demoService
-        config.provider == TryOnProvider.FIREBASE_AI -> firebaseService
+        config.provider == TryOnProvider.FIREBASE_AI && config.firebaseAvailable -> firebaseService
+        config.provider == TryOnProvider.FIREBASE_AI -> demoService
         config.hasValidRestKey -> AiTryOnApiService(config)
         else -> demoService
     }

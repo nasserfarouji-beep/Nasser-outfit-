@@ -1,0 +1,27 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="380dp"
+    android:viewportWidth="320"
+    android:viewportHeight="380">
+    <path android:fillColor="#16161B" android:pathData="M0,0h320v380h-320z"/>
+    <path android:fillColor="#1F1F27" android:pathData="M160,190m-126,0a126,126 0,1 1,252 0a126,126 0,1 1,-252 0"/>
+    <path android:fillColor="#00000000" android:strokeColor="#33D4AF37" android:strokeWidth="1.5"
+        android:pathData="M160,190m-116,0a116,116 0,1 1,232 0a116,116 0,1 1,-232 0"/>
+    <!-- Temples -->
+    <path android:strokeColor="#D4AF37" android:strokeWidth="4" android:fillColor="#00000000"
+        android:pathData="M44,174 L68,174 M252,174 L276,174"/>
+    <!-- Left frame & dark lens -->
+    <path android:fillColor="#09090C" android:strokeColor="#D4AF37" android:strokeWidth="5"
+        android:pathData="M62,162 C62,150 144,148 148,168 C150,208 134,226 102,226 C72,226 62,202 62,162 Z"/>
+    <!-- Right frame & dark lens -->
+    <path android:fillColor="#09090C" android:strokeColor="#D4AF37" android:strokeWidth="5"
+        android:pathData="M258,162 C258,150 176,148 172,168 C170,208 186,226 218,226 C248,226 258,202 258,162 Z"/>
+    <!-- Double gold bridge -->
+    <path android:strokeColor="#D4AF37" android:strokeWidth="4.5" android:fillColor="#00000000"
+        android:pathData="M144,162 L176,162 M148,178 C155,172 165,172 172,178"/>
+    <!-- Specular lens reflections -->
+    <path android:strokeColor="#66FFFFFF" android:strokeWidth="3.5" android:fillColor="#00000000"
+        android:pathData="M78,194 L106,164 M192,194 L220,164"/>
+    <path android:strokeColor="#33FFFFFF" android:strokeWidth="2" android:fillColor="#00000000"
+        android:pathData="M90,204 L118,174 M204,204 L232,174"/>
+</vector>

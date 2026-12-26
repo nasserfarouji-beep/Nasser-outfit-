@@ -7,7 +7,10 @@ import android.util.Base64
 import android.util.Log
 import com.example.data.ai.ApiConfig
 import com.example.data.ai.ApiConfigSnapshot
+import com.example.data.ai.FirebaseRuntimeState
 import com.example.data.ai.TryOnProvider
+import com.example.data.web.WebSearchConfig
+import com.example.data.web.WebSearchProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,7 +30,10 @@ class SecureApiKeyStore(context: Context) {
     private val _configSnapshot = MutableStateFlow(loadSnapshot())
     val configSnapshot: StateFlow<ApiConfigSnapshot> = _configSnapshot.asStateFlow()
 
-    fun loadSnapshot(): ApiConfigSnapshot {
+    private val _webSearchConfig = MutableStateFlow(loadWebSearchConfig())
+    val webSearchConfig: StateFlow<WebSearchConfig> = _webSearchConfig.asStateFlow()
+
+    fun loadSnapshot(firebaseAvailable: Boolean = FirebaseRuntimeState.status.value.isInitialized): ApiConfigSnapshot {
         val providerId = prefs.getString(KEY_PROVIDER, null)
         val savedProvider = providerId?.let { TryOnProvider.fromId(it) }
         val decryptedKey = readDecryptedKey()
@@ -37,8 +43,34 @@ class SecureApiKeyStore(context: Context) {
             savedProvider = savedProvider,
             savedEncryptedKey = decryptedKey,
             savedBaseUrl = baseUrl,
-            savedModelId = modelId
+            savedModelId = modelId,
+            firebaseAvailable = firebaseAvailable
         )
+    }
+
+    /**
+     * Switches the active Try-On engine without erasing any previously saved encrypted API key,
+     * endpoint URL, or model ID so users can toggle cleanly between Firebase AI, REST API, and Demo Mode.
+     */
+    fun selectProvider(provider: TryOnProvider) {
+        prefs.edit()
+            .putString(KEY_PROVIDER, provider.id)
+            .commit()
+        _configSnapshot.value = loadSnapshot()
+    }
+
+    fun getLastConfiguredRestProvider(): TryOnProvider {
+        val currentId = prefs.getString(KEY_PROVIDER, null)
+        val current = currentId?.let { TryOnProvider.fromId(it) }
+        if (current != null && current.requiresApiKey) return current
+        val baseUrl = prefs.getString(KEY_BASE_URL, "").orEmpty()
+        return when {
+            baseUrl.contains("fal.", true) -> TryOnProvider.FAL_AI
+            baseUrl.contains("replicate", true) -> TryOnProvider.REPLICATE
+            baseUrl.contains("fashn", true) -> TryOnProvider.FASHN
+            baseUrl.isNotBlank() && !baseUrl.startsWith("firebase://") && !baseUrl.startsWith("local://") -> TryOnProvider.CUSTOM_REST
+            else -> TryOnProvider.FASHN
+        }
     }
 
     fun saveSettings(
@@ -49,19 +81,25 @@ class SecureApiKeyStore(context: Context) {
     ) {
         val editor = prefs.edit()
             .putString(KEY_PROVIDER, provider.id)
-            .putString(KEY_BASE_URL, baseUrl.trim())
-            .putString(KEY_MODEL_ID, modelId.trim())
 
-        val trimmedKey = apiKey.trim()
-        if (trimmedKey.isBlank()) {
-            editor.remove(KEY_API_CIPHERTEXT).remove(KEY_API_IV)
-        } else {
-            val encrypted = encrypt(trimmedKey)
-            if (encrypted != null) {
-                editor.putString(KEY_API_CIPHERTEXT, encrypted.first)
-                    .putString(KEY_API_IV, encrypted.second)
+        // Only overwrite endpoint/key/model fields when configuring a key-requiring REST provider
+        // so switching to Firebase AI or Demo Mode preserves saved REST credentials.
+        if (provider.requiresApiKey) {
+            editor
+                .putString(KEY_BASE_URL, baseUrl.trim())
+                .putString(KEY_MODEL_ID, modelId.trim())
+
+            val trimmedKey = apiKey.trim()
+            if (trimmedKey.isBlank()) {
+                editor.remove(KEY_API_CIPHERTEXT).remove(KEY_API_IV)
             } else {
-                Log.e(TAG, "Encryption failed; refusing to store plaintext key.")
+                val encrypted = encrypt(trimmedKey)
+                if (encrypted != null) {
+                    editor.putString(KEY_API_CIPHERTEXT, encrypted.first)
+                        .putString(KEY_API_IV, encrypted.second)
+                } else {
+                    Log.e(TAG, "Encryption failed; refusing to store plaintext key.")
+                }
             }
         }
         editor.commit()
@@ -76,9 +114,55 @@ class SecureApiKeyStore(context: Context) {
         _configSnapshot.value = loadSnapshot()
     }
 
-    private fun readDecryptedKey(): String {
-        val ciphertextB64 = prefs.getString(KEY_API_CIPHERTEXT, null) ?: return ""
-        val ivB64 = prefs.getString(KEY_API_IV, null) ?: return ""
+    fun loadWebSearchConfig(): WebSearchConfig {
+        val providerId = prefs.getString(KEY_WEB_SEARCH_PROVIDER, null)
+        val savedProvider = providerId?.let { WebSearchProvider.fromId(it) }
+        val decryptedKey = readDecryptedKeyFor(KEY_WEB_SEARCH_CIPHERTEXT, KEY_WEB_SEARCH_IV)
+        val baseUrl = prefs.getString(KEY_WEB_SEARCH_BASE_URL, "").orEmpty()
+        return WebSearchConfig.resolve(
+            savedProvider = savedProvider,
+            savedEncryptedKey = decryptedKey,
+            savedBaseUrl = baseUrl
+        )
+    }
+
+    fun saveWebSearchSettings(
+        provider: WebSearchProvider,
+        apiKey: String,
+        baseUrl: String
+    ) {
+        val editor = prefs.edit()
+            .putString(KEY_WEB_SEARCH_PROVIDER, provider.id)
+            .putString(KEY_WEB_SEARCH_BASE_URL, baseUrl.trim())
+        val trimmedKey = apiKey.trim()
+        if (trimmedKey.isBlank()) {
+            editor.remove(KEY_WEB_SEARCH_CIPHERTEXT).remove(KEY_WEB_SEARCH_IV)
+        } else {
+            val encrypted = encrypt(trimmedKey)
+            if (encrypted != null) {
+                editor.putString(KEY_WEB_SEARCH_CIPHERTEXT, encrypted.first)
+                    .putString(KEY_WEB_SEARCH_IV, encrypted.second)
+            } else {
+                Log.e(TAG, "Encryption failed; refusing to store plaintext search key.")
+            }
+        }
+        editor.commit()
+        _webSearchConfig.value = loadWebSearchConfig()
+    }
+
+    fun clearWebSearchKey() {
+        prefs.edit()
+            .remove(KEY_WEB_SEARCH_CIPHERTEXT)
+            .remove(KEY_WEB_SEARCH_IV)
+            .commit()
+        _webSearchConfig.value = loadWebSearchConfig()
+    }
+
+    private fun readDecryptedKey(): String = readDecryptedKeyFor(KEY_API_CIPHERTEXT, KEY_API_IV)
+
+    private fun readDecryptedKeyFor(cipherKey: String, ivKey: String): String {
+        val ciphertextB64 = prefs.getString(cipherKey, null) ?: return ""
+        val ivB64 = prefs.getString(ivKey, null) ?: return ""
         return runCatching {
             val ciphertext = Base64.decode(ciphertextB64, Base64.NO_WRAP)
             val iv = Base64.decode(ivB64, Base64.NO_WRAP)
@@ -87,7 +171,7 @@ class SecureApiKeyStore(context: Context) {
             String(cipher.doFinal(ciphertext), Charsets.UTF_8)
         }.onFailure {
             Log.e(TAG, "Failed decrypting stored API key; clearing stale entry.", it)
-            prefs.edit().remove(KEY_API_CIPHERTEXT).remove(KEY_API_IV).apply()
+            prefs.edit().remove(cipherKey).remove(ivKey).apply()
         }.getOrDefault("")
     }
 
@@ -137,5 +221,10 @@ class SecureApiKeyStore(context: Context) {
         private const val KEY_MODEL_ID = "model_id"
         private const val KEY_API_CIPHERTEXT = "api_key_ciphertext"
         private const val KEY_API_IV = "api_key_iv"
+
+        private const val KEY_WEB_SEARCH_PROVIDER = "web_search_provider_id"
+        private const val KEY_WEB_SEARCH_BASE_URL = "web_search_base_url"
+        private const val KEY_WEB_SEARCH_CIPHERTEXT = "web_search_api_ciphertext"
+        private const val KEY_WEB_SEARCH_IV = "web_search_api_iv"
     }
 }
