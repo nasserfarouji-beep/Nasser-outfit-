@@ -1,0 +1,62 @@
+<resources>
+    <string name="app_name">Atelier AI</string>
+    <string name="brand_wordmark">ATELIER</string>
+    <string name="brand_subtitle">AI Virtual Stylist</string>
+
+    <!-- Navigation -->
+    <string name="nav_studio">Studio</string>
+    <string name="nav_wardrobe">Wardrobe</string>
+    <string name="nav_looks">Saved</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Categories -->
+    <string name="category_all">All</string>
+    <string name="category_tops">Tops</string>
+    <string name="category_bottoms_outfits">Bottoms / Outfits</string>
+    <string name="category_shoes">Shoes</string>
+    <string name="category_accessories">Accessories</string>
+
+    <!-- Studio -->
+    <string name="action_generate_try_on">Generate Try-On</string>
+    <string name="action_regenerate_try_on">Regenerate Look</string>
+    <string name="action_randomize_outfit">Randomize</string>
+    <string name="action_save_look">Save Look</string>
+    <string name="action_export_gallery">Save to Gallery</string>
+    <string name="action_share">Share</string>
+    <string name="action_save_preset">Save Preset</string>
+    <string name="action_style_notes">AI Style Notes</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_done">Done</string>
+    <string name="action_retake">Retake</string>
+    <string name="action_use_photo">Use Photo</string>
+    <string name="action_add_item">Add Item</string>
+    <string name="action_take_photo">Take Photo</string>
+    <string name="action_choose_gallery">Choose from Gallery</string>
+    <string name="action_open_settings">Open Settings</string>
+    <string name="action_apply_to_studio">Try in Studio</string>
+
+    <!-- Labels -->
+    <string name="label_before">BEFORE</string>
+    <string name="label_after">AFTER</string>
+    <string name="label_sample_studio">Studio Sample</string>
+    <string name="label_active">Active</string>
+    <string name="label_saved_looks">Saved Looks</string>
+    <string name="label_presets">Presets</string>
+
+    <!-- Permissions -->
+    <string name="camera_permission_title">Camera Access Needed</string>
+    <string name="camera_permission_rationale">Atelier AI uses your camera to capture full-body portraits and wardrobe items right on your device. Photos are never uploaded unless you tap Generate Try-On.</string>
+    <string name="camera_permission_denied_message">Camera permission is turned off. Enable it in Settings or pick a photo from your Gallery instead.</string>
+
+    <!-- Offline / Status -->
+    <string name="offline_banner_text">You are offline. Browsing and editing your wardrobe work locally; reconnect to run AI try-on.</string>
+    <string name="export_success">Saved to your phone Gallery</string>
+    <string name="export_failed">Could not save image to Gallery</string>
+    <string name="share_failed">Could not open Share Sheet</string>
+    <string name="photo_saved">Base photo saved locally</string>
+    <string name="item_saved">Added to your wardrobe</string>
+    <string name="look_saved">Saved to your Looks gallery</string>
+    <string name="preset_saved">Outfit preset saved</string>
+</resources>

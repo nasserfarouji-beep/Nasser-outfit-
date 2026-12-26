@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Exclude hardware-key encrypted API prefs (Android Keystore keys do not transfer across devices). -->
+    <exclude domain="sharedpref" path="atelier_secure_api_prefs.xml" />
+</full-backup-content>

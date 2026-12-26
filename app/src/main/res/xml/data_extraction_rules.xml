@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <!-- Exclude hardware-key encrypted API prefs (Android Keystore keys do not transfer across devices). -->
+        <exclude domain="sharedpref" path="atelier_secure_api_prefs.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="atelier_secure_api_prefs.xml" />
+    </device-transfer>
+</data-extraction-rules>

@@ -1,0 +1,6 @@
+{
+  "name": "Atelier AI",
+  "description": "AI Virtual Stylist & Digital Wardrobe with native camera capture, smart outfit mixing, and virtual try-on.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
