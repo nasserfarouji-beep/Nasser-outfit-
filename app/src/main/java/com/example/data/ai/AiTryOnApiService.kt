@@ -29,15 +29,10 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Plug-and-play OkHttp REST client implementing [VirtualTryOnEngine] for third-party
- * Virtual Try-On APIs (FASHN, fal.ai, Replicate, or any custom JSON/base64 endpoint).
- *
- * Features:
- * - Shared OkHttpClient connection pool for efficient socket/thread reuse
- * - Automatic image resize (<= 1024px) & JPEG compression before upload
- * - HTTPS enforcement (loopback allowed only for local development)
- * - Bounded async job polling for FASHN (`/v1/status/{id}`) & Replicate (`urls.get` / `/v1/predictions/{id}`)
- * - Safe image download size cap & downsampling to avoid OOM crashes
+ * Plug-and-play OkHttp REST client implementing [VirtualTryOnEngine] for:
+ * - Direct Google Gemini REST API (`generativelanguage.googleapis.com` — no proxy required)
+ * - FASHN, fal.ai, Replicate
+ * - Any custom JSON/base64 endpoint (with automatic Gemini REST detection)
  */
 class AiTryOnApiService(
     private val config: ApiConfigSnapshot
@@ -45,6 +40,10 @@ class AiTryOnApiService(
 
     override val providerName: String get() = config.provider.displayName
     override val isDemoMode: Boolean get() = false
+
+    private val useGeminiNativeProtocol: Boolean
+        get() = config.provider == TryOnProvider.GEMINI_API ||
+            isGeminiRestUrl(config.baseUrl)
 
     private val client: OkHttpClient = sharedBaseClient.newBuilder()
         .connectTimeout(ApiConfig.CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -79,7 +78,26 @@ class AiTryOnApiService(
             throw TryOnApiException(message = "Select at least one garment item first.")
         }
 
-        // Custom REST endpoints receive the base photo plus ALL selected garments in one request.
+        // Direct Google Gemini REST API (or Gemini URL pasted into Custom REST)
+        if (useGeminiNativeProtocol) {
+            val geminiUrl = resolveGeminiGenerateUrl(endpoint, config.modelId)
+            val payloadJson = buildGeminiNativePayload(
+                basePhotoBitmap = basePhotoBitmap,
+                garments = garments,
+                fitPreference = fitPreference
+            )
+            val request = Request.Builder()
+                .url(geminiUrl)
+                .addHeader("x-goog-api-key", config.apiKey)
+                .addHeader("Content-Type", "application/json")
+                .addHeader("Accept", "application/json")
+                .post(payloadJson.toString().toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+            val responseBody = executeWithErrorHandling(client, request)
+            return@withContext resolveBitmapOrPollAsync(responseBody)
+        }
+
+        // Custom REST proxy endpoints receive the base photo plus ALL selected garments in one request.
         if (config.provider == TryOnProvider.CUSTOM_REST) {
             val modelB64 = bitmapToDataUri(basePhotoBitmap)
             val primaryGarmentB64 = bitmapToDataUri(garments.first().bitmap)
@@ -93,7 +111,6 @@ class AiTryOnApiService(
         }
 
         // Single-garment REST providers (FASHN, fal.ai, Replicate): compose every selected item sequentially
-        // so tops, bottoms, shoes, and accessories are all sent as <=1024px JPEG base64 images.
         var workingBitmap = basePhotoBitmap
         var ownsWorkingBitmap = false
         try {
@@ -148,32 +165,44 @@ class AiTryOnApiService(
         val endpoint = config.baseUrl.trim()
         if (!isAllowedEndpointUrl(endpoint)) {
             return@withContext ConnectionTestResult.NetworkError(
-                "Endpoint URL must use https:// (or localhost for local testing)."
+                "Endpoint URL must use https:// (or localhost / 10.0.2.2 for local testing)."
             )
         }
 
-        val probeUrl = when (config.provider) {
-            TryOnProvider.FASHN -> "https://api.fashn.ai/v1/credits"
-            TryOnProvider.REPLICATE -> "https://api.replicate.com/v1/account"
+        val probeUrl = when {
+            useGeminiNativeProtocol -> resolveGeminiModelsListUrl(endpoint)
+            config.provider == TryOnProvider.FASHN -> "https://api.fashn.ai/v1/credits"
+            config.provider == TryOnProvider.REPLICATE -> "https://api.replicate.com/v1/account"
             else -> endpoint
         }
 
         val startMs = System.currentTimeMillis()
         try {
-            val request = Request.Builder()
+            val requestBuilder = Request.Builder()
                 .url(probeUrl)
-                .applyAuthHeader(config)
                 .addHeader("Accept", "application/json")
                 .get()
-                .build()
 
-            testClient.newCall(request).execute().use { response ->
+            if (useGeminiNativeProtocol) {
+                requestBuilder.addHeader("x-goog-api-key", config.apiKey)
+            } else {
+                requestBuilder.applyAuthHeader(config)
+            }
+
+            testClient.newCall(requestBuilder.build()).execute().use { response ->
                 val elapsed = System.currentTimeMillis() - startMs
+                val bodyPreview = runCatching { response.body?.string().orEmpty() }.getOrDefault("")
                 when (response.code) {
-                    in 200..299 -> ConnectionTestResult.Success(
-                        message = "Connected to ${config.provider.displayName}",
-                        latencyMs = elapsed
-                    )
+                    in 200..299 -> {
+                        val extra = if (useGeminiNativeProtocol) {
+                            val count = parseGeminiModelIds(bodyPreview).size
+                            if (count > 0) " ($count live models found)" else ""
+                        } else ""
+                        ConnectionTestResult.Success(
+                            message = "Connected to ${if (useGeminiNativeProtocol) "Gemini API" else config.provider.displayName}$extra",
+                            latencyMs = elapsed
+                        )
+                    }
                     401, 403 -> ConnectionTestResult.InvalidKey(
                         "Invalid or unauthorized API key (HTTP ${response.code})."
                     )
@@ -190,9 +219,12 @@ class AiTryOnApiService(
                     in 500..599 -> ConnectionTestResult.NetworkError(
                         "Provider server error (HTTP ${response.code}). Try again later."
                     )
-                    else -> ConnectionTestResult.NetworkError(
-                        "Unexpected response (HTTP ${response.code}). Check endpoint URL."
-                    )
+                    else -> {
+                        val detail = extractErrorMessageFromRaw(bodyPreview)
+                        ConnectionTestResult.NetworkError(
+                            detail.ifBlank { "Unexpected response (HTTP ${response.code}). Check endpoint URL." }
+                        )
+                    }
                 }
             }
         } catch (e: UnknownHostException) {
@@ -208,6 +240,39 @@ class AiTryOnApiService(
         }
     }
 
+    /**
+     * Queries Google Gemini's `/v1beta/models` endpoint to return all live model IDs
+     * available to the user's API key (prioritizing image-capable & flash models first).
+     */
+    suspend fun fetchLiveGeminiModels(): Result<List<String>> = withContext(Dispatchers.IO) {
+        if (!config.hasValidRestKey) {
+            return@withContext Result.failure(IllegalArgumentException("Enter a Gemini API key first."))
+        }
+        val listUrl = resolveGeminiModelsListUrl(config.baseUrl)
+        if (!isAllowedEndpointUrl(listUrl)) {
+            return@withContext Result.failure(IllegalArgumentException("Invalid Gemini endpoint URL."))
+        }
+        try {
+            val request = Request.Builder()
+                .url(listUrl)
+                .addHeader("x-goog-api-key", config.apiKey)
+                .addHeader("Accept", "application/json")
+                .get()
+                .build()
+            val body = executeWithErrorHandling(testClient, request)
+            val models = parseGeminiModelIds(body)
+            if (models.isEmpty()) {
+                Result.failure(IllegalStateException("No compatible Gemini models returned for this key."))
+            } else {
+                Result.success(models)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     internal fun buildInstructionPrompt(
         garments: List<GarmentBitmapInput>,
         fitPreference: FitPreference
@@ -220,6 +285,42 @@ class AiTryOnApiService(
             "$categoryLabel: ${g.item.name}$type [$style$color]"
         }
         return "Virtual try-on edit. Preserve the person's exact face, facial features, hair, skin tone, body proportions, pose, hands, camera framing, and original background lighting. Replace ONLY the selected items with the provided garment reference images: $itemDescriptions. Fit guidance: ${fitPreference.promptHint}. Output one crisp, photorealistic editorial image with natural fabric drape, seams, and consistent shadows."
+    }
+
+    internal fun buildGeminiNativePayload(
+        basePhotoBitmap: Bitmap,
+        garments: List<GarmentBitmapInput>,
+        fitPreference: FitPreference
+    ): JSONObject {
+        val instructionPrompt = buildInstructionPrompt(garments, fitPreference)
+        val parts = JSONArray().apply {
+            put(JSONObject().put("text", instructionPrompt))
+            put(JSONObject().put("text", "Person base photo (preserve face, pose, hands, framing, and lighting):"))
+            put(bitmapToGeminiInlinePart(basePhotoBitmap))
+            garments.forEachIndexed { idx, g ->
+                val cat = WardrobeCategory.fromId(g.item.category).shortLabel
+                val label = "Garment #${idx + 1} [$cat]: ${g.item.name}"
+                put(JSONObject().put("text", label))
+                put(bitmapToGeminiInlinePart(g.bitmap))
+            }
+        }
+        return JSONObject().apply {
+            put(
+                "contents",
+                JSONArray().put(
+                    JSONObject()
+                        .put("role", "user")
+                        .put("parts", parts)
+                )
+            )
+            put(
+                "generationConfig",
+                JSONObject().put(
+                    "responseModalities",
+                    JSONArray().put("IMAGE").put("TEXT")
+                )
+            )
+        }
     }
 
     internal fun buildPayloadForProvider(
@@ -281,21 +382,35 @@ class AiTryOnApiService(
     }
 
     private suspend fun resolveBitmapOrPollAsync(bodyString: String): Bitmap {
-        val json = runCatching { JSONObject(bodyString) }
+        val trimmed = bodyString.trim()
+        if (trimmed.isEmpty()) {
+            throw TryOnApiException(
+                message = "Empty response returned by $providerName. Verify endpoint URL and proxy logs."
+            )
+        }
+        val json = runCatching { JSONObject(trimmed) }
             .getOrElse {
-                throw TryOnApiException(message = "Invalid JSON response returned by $providerName.")
+                val hint = when {
+                    trimmed.startsWith("<!doctype", ignoreCase = true) || trimmed.startsWith("<html", ignoreCase = true) ->
+                        "Server returned an HTML page instead of JSON. Check the endpoint path (e.g. /v1/try-on)."
+                    else ->
+                        "Expected a JSON object from $providerName."
+                }
+                throw TryOnApiException(message = "Invalid JSON response returned by $providerName. $hint")
             }
 
         extractDirectBitmap(json)?.let { return it }
 
-        // Surface explicit provider error payload if present
-        val errorMsg = json.optString("error").ifBlank {
-            json.optJSONObject("error")?.optString("message").orEmpty()
-        }.ifBlank {
-            json.optString("detail")
-        }
+        // Surface explicit provider error payload (handles both string and object error payloads)
+        val errorMsg = extractErrorMessage(json)
         if (errorMsg.isNotBlank()) {
             throw TryOnApiException(message = "$providerName error: $errorMsg")
+        }
+
+        // Surface Gemini text refusal / finish reason if no image part was returned
+        val geminiRefusal = extractGeminiTextFallback(json)
+        if (geminiRefusal.isNotBlank()) {
+            throw TryOnApiException(message = "$providerName did not return an image: $geminiRefusal")
         }
 
         // Handle async queued jobs for FASHN & Replicate (or custom endpoints returning status URLs)
@@ -317,15 +432,19 @@ class AiTryOnApiService(
     }
 
     internal fun extractDirectBitmap(json: JSONObject): Bitmap? {
-        // 1. Check direct & nested base64 fields (standard REST, OpenAI-style, and Gemini REST proxy formats)
+        // 1. Check direct & nested base64 fields (standard REST, OpenAI-style, and Gemini REST formats)
+        val resultObj = json.optJSONObject("result")
+        val outputObj = json.optJSONObject("output")
         val base64Candidate = listOf(
             json.optString("image_base64"),
             json.optString("output_base64"),
             json.optString("output_image"),
-            json.optString("result"),
+            json.optString("result").takeUnless { it.startsWith("{") || it.startsWith("[") }.orEmpty(),
             json.optString("b64_json"),
             json.optString("data").takeUnless { it.startsWith("{") || it.startsWith("[") }.orEmpty(),
             json.optString("image").takeUnless { it.startsWith("{") || it.startsWith("http") }.orEmpty(),
+            resultObj?.optString("image_base64").orEmpty(),
+            outputObj?.optString("image_base64").orEmpty(),
             json.optJSONArray("images")?.optJSONObject(0)?.optString("b64_json").orEmpty(),
             extractGeminiInlineBase64(json)
         ).firstOrNull { candidate ->
@@ -352,7 +471,10 @@ class AiTryOnApiService(
             .ifBlank { json.optJSONArray("output")?.optString(0).orEmpty() }
             .ifBlank { if (outputString.startsWith("http")) outputString else "" }
             .ifBlank { json.optString("output_url") }
+            .ifBlank { json.optString("image_url") }
             .ifBlank { json.optString("url") }
+            .ifBlank { resultObj?.optString("url").orEmpty() }
+            .ifBlank { outputObj?.optString("url").orEmpty() }
 
         if (urlCandidate.isNotBlank()) {
             if (!isAllowedEndpointUrl(urlCandidate)) {
@@ -377,6 +499,24 @@ class AiTryOnApiService(
             }
         }
         return ""
+    }
+
+    private fun extractGeminiTextFallback(json: JSONObject): String {
+        val candidates = json.optJSONArray("candidates") ?: return ""
+        val first = candidates.optJSONObject(0) ?: return ""
+        val parts = first.optJSONObject("content")?.optJSONArray("parts")
+        if (parts != null) {
+            for (p in 0 until parts.length()) {
+                val txt = parts.optJSONObject(p)?.optString("text")?.trim().orEmpty()
+                if (txt.isNotBlank()) return txt.take(220)
+            }
+        }
+        val finishReason = first.optString("finishReason").trim()
+        return if (finishReason.isNotBlank() && finishReason != "STOP") {
+            "finishReason=$finishReason"
+        } else {
+            ""
+        }
     }
 
     internal fun resolvePollUrl(json: JSONObject): String? {
@@ -420,13 +560,10 @@ class AiTryOnApiService(
                     throw TryOnApiException(message = "$providerName finished without returning an output image.")
                 }
                 "failed", "error", "canceled", "cancelled" -> {
-                    val detail = statusJson.optString("error").ifBlank {
-                        statusJson.optString("detail")
-                    }.ifBlank { "status=$status" }
+                    val detail = extractErrorMessage(statusJson).ifBlank { "status=$status" }
                     throw TryOnApiException(message = "$providerName generation failed: $detail")
                 }
                 "starting", "processing", "queued", "in_queue", "in_progress", "" -> {
-                    // Check if provider already returned output image without explicit completed status
                     extractDirectBitmap(statusJson)?.let { return it }
                 }
                 else -> {
@@ -516,11 +653,27 @@ class AiTryOnApiService(
     private fun Request.Builder.applyAuthHeader(cfg: ApiConfigSnapshot): Request.Builder {
         return when (cfg.provider) {
             TryOnProvider.FAL_AI -> addHeader("Authorization", "Key ${cfg.apiKey}")
+            TryOnProvider.GEMINI_API -> addHeader("x-goog-api-key", cfg.apiKey)
             else -> addHeader("Authorization", "Bearer ${cfg.apiKey}")
         }
     }
 
+    private fun bitmapToGeminiInlinePart(source: Bitmap): JSONObject {
+        val encoded = compressBitmapToBase64(source)
+        return JSONObject().put(
+            "inlineData",
+            JSONObject()
+                .put("mimeType", "image/jpeg")
+                .put("data", encoded)
+        )
+    }
+
     private fun bitmapToDataUri(source: Bitmap): String {
+        val encoded = compressBitmapToBase64(source)
+        return "data:image/jpeg;base64,$encoded"
+    }
+
+    private fun compressBitmapToBase64(source: Bitmap): String {
         val largest = max(source.width, source.height)
         val bitmapToEncode = if (largest > ApiConfig.MAX_PAYLOAD_IMAGE_PX) {
             val scale = ApiConfig.MAX_PAYLOAD_IMAGE_PX.toFloat() / largest.toFloat()
@@ -534,8 +687,7 @@ class AiTryOnApiService(
         val out = ByteArrayOutputStream()
         bitmapToEncode.compress(Bitmap.CompressFormat.JPEG, ApiConfig.PAYLOAD_JPEG_QUALITY, out)
         if (bitmapToEncode !== source) bitmapToEncode.recycle()
-        val encoded = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-        return "data:image/jpeg;base64,$encoded"
+        return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
 
     private fun mapCategoryHint(categoryId: String): String = when (WardrobeCategory.fromId(categoryId)) {
@@ -560,6 +712,85 @@ class AiTryOnApiService(
             OkHttpClient.Builder().build()
         }
 
+        internal fun isGeminiRestUrl(rawUrl: String): Boolean =
+            rawUrl.contains("generativelanguage.googleapis.com", ignoreCase = true)
+
+        internal fun resolveGeminiGenerateUrl(rawBaseUrl: String, modelId: String): String {
+            val cleaned = rawBaseUrl.trim().trimEnd('/')
+            if (cleaned.contains(":generateContent", ignoreCase = true)) {
+                return cleaned
+            }
+            val safeModel = modelId.trim()
+                .removePrefix("models/")
+                .ifBlank { TryOnProvider.GEMINI_API.defaultModelId }
+            val baseModelsUrl = if (cleaned.endsWith("/models", ignoreCase = true)) {
+                cleaned
+            } else {
+                "https://generativelanguage.googleapis.com/v1beta/models"
+            }
+            return "$baseModelsUrl/$safeModel:generateContent"
+        }
+
+        internal fun resolveGeminiModelsListUrl(rawBaseUrl: String): String {
+            val cleaned = rawBaseUrl.trim().trimEnd('/')
+            val idx = cleaned.indexOf("/models", ignoreCase = true)
+            return if (idx >= 0) {
+                cleaned.substring(0, idx) + "/models"
+            } else {
+                "https://generativelanguage.googleapis.com/v1beta/models"
+            }
+        }
+
+        internal fun parseGeminiModelIds(bodyString: String): List<String> {
+            val root = runCatching { JSONObject(bodyString) }.getOrNull() ?: return emptyList()
+            val arr = root.optJSONArray("models") ?: return emptyList()
+            val ids = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val methods = obj.optJSONArray("supportedGenerationMethods")
+                val supportsGenerate = if (methods == null) {
+                    true
+                } else {
+                    (0 until methods.length()).any { methods.optString(it) == "generateContent" }
+                }
+                if (!supportsGenerate) continue
+                val cleanName = obj.optString("name").removePrefix("models/").trim()
+                if (cleanName.startsWith("gemini", ignoreCase = true)) {
+                    ids.add(cleanName)
+                }
+            }
+            // Prioritize image generation models first, then flash models
+            return ids.distinct().sortedWith(
+                compareByDescending<String> { it.contains("image", ignoreCase = true) || it.contains("banana", ignoreCase = true) }
+                    .thenByDescending { it.contains("flash", ignoreCase = true) }
+                    .thenBy { it }
+            )
+        }
+
+        internal fun extractErrorMessage(json: JSONObject): String {
+            val nestedError = json.optJSONObject("error")?.optString("message")?.trim().orEmpty()
+            if (nestedError.isNotBlank()) return nestedError
+
+            val rawError = json.opt("error")
+            if (rawError is String && rawError.isNotBlank() && rawError != "null") {
+                return rawError.trim()
+            }
+
+            val detail = json.optString("detail").trim()
+            if (detail.isNotBlank() && detail != "null") return detail
+
+            val message = json.optString("message").trim()
+            if (message.isNotBlank() && message != "null") return message
+
+            return ""
+        }
+
+        internal fun extractErrorMessageFromRaw(bodyString: String): String {
+            val trimmed = bodyString.trim()
+            if (trimmed.isEmpty()) return ""
+            return runCatching { extractErrorMessage(JSONObject(trimmed)) }.getOrDefault("")
+        }
+
         internal fun isAllowedEndpointUrl(rawUrl: String): Boolean {
             val parsed = rawUrl.trim().toHttpUrlOrNull() ?: return false
             if (parsed.scheme == "https") return true
@@ -574,20 +805,28 @@ class AiTryOnApiService(
             providerName: String,
             httpCode: Int,
             bodyString: String
-        ): String = when (httpCode) {
-            401, 403 -> "Invalid or expired API key (HTTP $httpCode). Verify your key in Settings → API Settings."
-            404 -> "$providerName endpoint not found (HTTP 404). Check endpoint URL and model ID."
-            429 -> "Rate limit reached (HTTP 429). Wait a moment and tap Retry."
-            in 500..504 -> "$providerName server error (HTTP $httpCode). Please try again shortly."
-            else -> {
-                val serverDetail = runCatching {
-                    val obj = JSONObject(bodyString)
-                    obj.optString("error").ifBlank { obj.optString("detail") }
-                }.getOrDefault("")
-                if (serverDetail.isNotBlank()) {
-                    "Request failed (HTTP $httpCode): $serverDetail"
-                } else {
-                    "Request failed with HTTP $httpCode. Check endpoint URL and payload format."
+        ): String {
+            val serverDetail = extractErrorMessageFromRaw(bodyString)
+            return when (httpCode) {
+                401, 403 -> {
+                    val base = "Invalid or expired API key (HTTP $httpCode). Verify your key in Settings → API Settings."
+                    if (serverDetail.isNotBlank()) "$base ($serverDetail)" else base
+                }
+                404 -> {
+                    val base = "$providerName endpoint not found (HTTP 404). Check endpoint URL and model ID."
+                    if (serverDetail.isNotBlank()) "$base ($serverDetail)" else base
+                }
+                429 -> {
+                    val base = "Rate limit or quota reached (HTTP 429). Wait a moment or pick another model."
+                    if (serverDetail.isNotBlank()) "$base ($serverDetail)" else base
+                }
+                in 500..504 -> "$providerName server error (HTTP $httpCode). Please try again shortly."
+                else -> {
+                    if (serverDetail.isNotBlank()) {
+                        "Request failed (HTTP $httpCode): $serverDetail"
+                    } else {
+                        "Request failed with HTTP $httpCode. Check endpoint URL and payload format."
+                    }
                 }
             }
         }

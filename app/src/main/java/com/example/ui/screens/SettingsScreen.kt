@@ -84,6 +84,10 @@ fun SettingsScreen(
     apiConfig: ApiConfigSnapshot,
     firebaseStatus: FirebaseInitStatus = FirebaseInitStatus(isInitialized = true),
     connectionTestState: ConnectionTestUiState,
+    liveGeminiModels: List<String> = emptyList(),
+    isLoadingLiveModels: Boolean = false,
+    liveModelsError: String? = null,
+    loadProviderConfig: (TryOnProvider) -> ApiConfigSnapshot = { apiConfig },
     storageBytes: Long,
     isOnline: Boolean,
     onAddBasePhoto: () -> Unit,
@@ -95,8 +99,10 @@ fun SettingsScreen(
     onSelectJpegQuality: (Int) -> Unit,
     onToggleWatermark: (Boolean) -> Unit,
     onSaveApiSettings: (TryOnProvider, String, String, String) -> Unit,
-    onClearApiKey: () -> Unit,
+    onSaveAndTestApiSettings: (TryOnProvider, String, String, String) -> Unit = onSaveApiSettings,
+    onClearApiKey: (TryOnProvider) -> Unit,
     onTestApiConnection: (TryOnProvider, String, String, String) -> Unit,
+    onFetchLiveGeminiModels: (String, String) -> Unit = { _, _ -> },
     onClearCache: () -> Unit
 ) {
     var renamingPhoto by remember { mutableStateOf<BasePhotoEntity?>(null) }
@@ -367,9 +373,15 @@ fun SettingsScreen(
             ApiSettingsCard(
                 apiConfig = apiConfig,
                 connectionTestState = connectionTestState,
+                liveGeminiModels = liveGeminiModels,
+                isLoadingLiveModels = isLoadingLiveModels,
+                liveModelsError = liveModelsError,
+                loadProviderConfig = loadProviderConfig,
                 onSaveSettings = onSaveApiSettings,
+                onSaveAndTest = onSaveAndTestApiSettings,
                 onClearKey = onClearApiKey,
-                onTestConnection = onTestApiConnection
+                onTestConnection = onTestApiConnection,
+                onFetchLiveModels = onFetchLiveGeminiModels
             )
         }
 

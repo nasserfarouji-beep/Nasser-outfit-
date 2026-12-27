@@ -1249,18 +1249,38 @@ fun TryOnStudioScreen(
 
                 EngineOptionCard(
                     icon = Icons.Filled.Key,
-                    title = "Direct REST API Key",
-                    subtitle = if (apiConfig.hasValidRestKey) {
+                    title = "Google Gemini API (Direct)",
+                    subtitle = if (apiConfig.provider == TryOnProvider.GEMINI_API && apiConfig.hasValidRestKey) {
+                        "Model: ${apiConfig.modelId} · Encrypted key (${apiConfig.maskedKey()})"
+                    } else {
+                        "Paste your AI Studio key directly — no proxy needed"
+                    },
+                    selected = apiConfig.provider == TryOnProvider.GEMINI_API,
+                    badge = "NO PROXY",
+                    testTag = "engine_option_gemini_api",
+                    onClick = {
+                        showEngineSwitcher = false
+                        onSwitchProvider(TryOnProvider.GEMINI_API)
+                        if (apiConfig.provider != TryOnProvider.GEMINI_API || !apiConfig.hasValidRestKey) {
+                            onOpenApiSettings()
+                        }
+                    }
+                )
+
+                EngineOptionCard(
+                    icon = Icons.Filled.Key,
+                    title = "Other REST / Proxy API",
+                    subtitle = if (apiConfig.hasValidRestKey && apiConfig.provider != TryOnProvider.GEMINI_API) {
                         "${if (apiConfig.provider.requiresApiKey) apiConfig.provider.displayName else "Saved provider"} · Encrypted key (${apiConfig.maskedKey()})"
                     } else {
-                        "Use your own FASHN, fal.ai, Replicate, or custom endpoint key"
+                        "FASHN, fal.ai, Replicate, or custom JSON/base64 proxy"
                     },
-                    selected = apiConfig.provider.requiresApiKey,
-                    badge = if (apiConfig.hasValidRestKey) "ENCRYPTED" else "SETUP",
+                    selected = apiConfig.provider.requiresApiKey && apiConfig.provider != TryOnProvider.GEMINI_API,
+                    badge = if (apiConfig.hasValidRestKey && apiConfig.provider != TryOnProvider.GEMINI_API) "ENCRYPTED" else "SETUP",
                     testTag = "engine_option_rest_api",
                     onClick = {
                         showEngineSwitcher = false
-                        if (apiConfig.hasValidRestKey) {
+                        if (apiConfig.hasValidRestKey && apiConfig.provider != TryOnProvider.GEMINI_API) {
                             onSwitchToRestProvider()
                         } else {
                             onSwitchToRestProvider()

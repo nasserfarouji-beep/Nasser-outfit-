@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -286,22 +287,31 @@ fun MoreHubScreen(
             }
         }
 
-        MoreDestination.STATS -> StatsSubScreen(wardrobeItems) { dest = MoreDestination.HUB }
-        MoreDestination.SUITCASE -> SuitcaseSubScreen(
-            packingList = packingList,
-            onBuild = onBuildSuitcase,
-            onToggle = onTogglePacking,
-            onAddCustom = onAddPackingItem,
-            onBack = { dest = MoreDestination.HUB }
-        )
-        MoreDestination.WISHLIST -> WishlistSubScreen(
-            items = wishlist,
-            wardrobeItems = wardrobeItems,
-            onAdd = onAddWishlist,
-            onToggle = onToggleWishlist,
-            onDelete = onDeleteWishlist,
-            onBack = { dest = MoreDestination.HUB }
-        )
+        MoreDestination.STATS -> {
+            BackHandler { dest = MoreDestination.HUB }
+            StatsSubScreen(wardrobeItems) { dest = MoreDestination.HUB }
+        }
+        MoreDestination.SUITCASE -> {
+            BackHandler { dest = MoreDestination.HUB }
+            SuitcaseSubScreen(
+                packingList = packingList,
+                onBuild = onBuildSuitcase,
+                onToggle = onTogglePacking,
+                onAddCustom = onAddPackingItem,
+                onBack = { dest = MoreDestination.HUB }
+            )
+        }
+        MoreDestination.WISHLIST -> {
+            BackHandler { dest = MoreDestination.HUB }
+            WishlistSubScreen(
+                items = wishlist,
+                wardrobeItems = wardrobeItems,
+                onAdd = onAddWishlist,
+                onToggle = onToggleWishlist,
+                onDelete = onDeleteWishlist,
+                onBack = { dest = MoreDestination.HUB }
+            )
+        }
     }
 }
 
@@ -499,14 +509,32 @@ private fun WishlistSubScreen(
     val s = LocalStrings.current
     var showAdd by remember { mutableStateOf(false) }
 
-    val missingSuggestions = remember(wardrobeItems) {
+    val missingSuggestions = remember(wardrobeItems, s.language) {
         val cats = wardrobeItems.map { WardrobeCategory.fromId(it.category) }.toSet()
         buildList {
-            if (WardrobeCategory.TOPS !in cats) add("T-shirt blanc essentiel")
-            if (WardrobeCategory.BOTTOMS !in cats) add("Jean droit brut")
-            if (WardrobeCategory.SHOES !in cats) add("Baskets blanches minimalistes")
-            if (wardrobeItems.none { it.subType.lowercase().let { st -> "blazer" in st || "jacket" in st || "coat" in st || "trench" in st } }) add("Trench / blazer neutre")
-            if (WardrobeCategory.ACCESSORIES !in cats) add("Montre classique / lunettes")
+            when (s.language) {
+                AppLanguage.AR -> {
+                    if (WardrobeCategory.TOPS !in cats) add("تيشيرت أبيض أساسي")
+                    if (WardrobeCategory.BOTTOMS !in cats) add("جينز مستقيم كلاسيكي")
+                    if (WardrobeCategory.SHOES !in cats) add("حذاء رياضي أبيض بسيط")
+                    if (wardrobeItems.none { it.subType.lowercase().let { st -> "blazer" in st || "jacket" in st || "coat" in st || "trench" in st } }) add("بليزر / جاكيت محايد")
+                    if (WardrobeCategory.ACCESSORIES !in cats) add("ساعة كلاسيكية / نظارات")
+                }
+                AppLanguage.EN -> {
+                    if (WardrobeCategory.TOPS !in cats) add("Essential white t-shirt")
+                    if (WardrobeCategory.BOTTOMS !in cats) add("Classic straight jeans")
+                    if (WardrobeCategory.SHOES !in cats) add("Minimal white sneakers")
+                    if (wardrobeItems.none { it.subType.lowercase().let { st -> "blazer" in st || "jacket" in st || "coat" in st || "trench" in st } }) add("Neutral blazer / trench")
+                    if (WardrobeCategory.ACCESSORIES !in cats) add("Classic watch / sunglasses")
+                }
+                AppLanguage.FR -> {
+                    if (WardrobeCategory.TOPS !in cats) add("T-shirt blanc essentiel")
+                    if (WardrobeCategory.BOTTOMS !in cats) add("Jean droit brut")
+                    if (WardrobeCategory.SHOES !in cats) add("Baskets blanches minimalistes")
+                    if (wardrobeItems.none { it.subType.lowercase().let { st -> "blazer" in st || "jacket" in st || "coat" in st || "trench" in st } }) add("Trench / blazer neutre")
+                    if (WardrobeCategory.ACCESSORIES !in cats) add("Montre classique / lunettes")
+                }
+            }
         }
     }
 

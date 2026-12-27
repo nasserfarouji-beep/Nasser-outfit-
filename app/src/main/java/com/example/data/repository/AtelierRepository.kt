@@ -458,6 +458,23 @@ class AtelierRepository(
         return tryOnRouter.resolve(snapshot).testConnection()
     }
 
+    fun loadProviderConfig(provider: TryOnProvider): ApiConfigSnapshot =
+        secureApiKeyStore.loadProviderSnapshot(provider, firebaseStatus.value.isInitialized)
+
+    suspend fun fetchLiveGeminiModels(
+        apiKey: String,
+        baseUrl: String
+    ): Result<List<String>> {
+        val snapshot = ApiConfig.resolve(
+            savedProvider = TryOnProvider.GEMINI_API,
+            savedEncryptedKey = apiKey.trim(),
+            savedBaseUrl = baseUrl.trim(),
+            savedModelId = TryOnProvider.GEMINI_API.defaultModelId,
+            firebaseAvailable = firebaseStatus.value.isInitialized
+        )
+        return com.example.data.ai.AiTryOnApiService(snapshot).fetchLiveGeminiModels()
+    }
+
     fun selectProvider(provider: TryOnProvider) {
         secureApiKeyStore.selectProvider(provider)
     }
@@ -474,8 +491,8 @@ class AtelierRepository(
         secureApiKeyStore.saveSettings(provider, apiKey, baseUrl, modelId)
     }
 
-    fun clearApiKey() {
-        secureApiKeyStore.clearApiKey()
+    fun clearApiKey(provider: TryOnProvider? = null) {
+        secureApiKeyStore.clearApiKey(provider)
     }
 
     suspend fun generateStyleNote(

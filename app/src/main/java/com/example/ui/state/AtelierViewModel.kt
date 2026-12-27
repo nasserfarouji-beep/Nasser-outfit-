@@ -104,6 +104,15 @@ class AtelierViewModel(
     private val _connectionTestState = MutableStateFlow<ConnectionTestUiState>(ConnectionTestUiState.Idle)
     val connectionTestState: StateFlow<ConnectionTestUiState> = _connectionTestState.asStateFlow()
 
+    private val _liveGeminiModels = MutableStateFlow<List<String>>(emptyList())
+    val liveGeminiModels: StateFlow<List<String>> = _liveGeminiModels.asStateFlow()
+
+    private val _isLoadingLiveModels = MutableStateFlow(false)
+    val isLoadingLiveModels: StateFlow<Boolean> = _isLoadingLiveModels.asStateFlow()
+
+    private val _liveModelsError = MutableStateFlow<String?>(null)
+    val liveModelsError: StateFlow<String?> = _liveModelsError.asStateFlow()
+
     val activeBasePhoto: StateFlow<BasePhotoEntity?> = combine(
         basePhotos,
         preferences
@@ -531,10 +540,37 @@ class AtelierViewModel(
         )
     }
 
-    fun clearApiKey() {
-        repository.clearApiKey()
+    fun loadProviderConfig(provider: TryOnProvider): ApiConfigSnapshot =
+        repository.loadProviderConfig(provider)
+
+    fun clearApiKey(provider: TryOnProvider? = null) {
+        repository.clearApiKey(provider)
         _connectionTestState.value = ConnectionTestUiState.Idle
+        _liveGeminiModels.value = emptyList()
+        _liveModelsError.value = null
         emitMessage("Saved API key removed.")
+    }
+
+    fun fetchLiveGeminiModels(apiKey: String, baseUrl: String) {
+        if (!networkMonitor.checkCurrentlyOnline()) {
+            _liveModelsError.value = "You are offline. Reconnect to load live models."
+            return
+        }
+        viewModelScope.launch {
+            _isLoadingLiveModels.value = true
+            _liveModelsError.value = null
+            repository.fetchLiveGeminiModels(apiKey, baseUrl)
+                .onSuccess { models ->
+                    _liveGeminiModels.value = models
+                    emitMessage("Loaded ${models.size} live Gemini models.")
+                }
+                .onFailure { err ->
+                    val msg = err.localizedMessage?.takeIf { it.isNotBlank() }
+                        ?: "Could not fetch live models from Gemini."
+                    _liveModelsError.value = msg
+                }
+            _isLoadingLiveModels.value = false
+        }
     }
 
     fun testApiConnection(
@@ -556,6 +592,19 @@ class AtelierViewModel(
                 is ConnectionTestResult.NetworkError -> ConnectionTestUiState.Error(result.message)
                 is ConnectionTestResult.DemoActive -> ConnectionTestUiState.Warning(result.message)
             }
+        }
+    }
+
+    fun saveAndTestApiSettings(
+        provider: TryOnProvider,
+        apiKey: String,
+        baseUrl: String,
+        modelId: String
+    ) {
+        saveApiSettings(provider, apiKey, baseUrl, modelId)
+        testApiConnection(provider, apiKey, baseUrl, modelId)
+        if (provider == TryOnProvider.GEMINI_API && apiKey.trim().isNotBlank() && networkMonitor.checkCurrentlyOnline()) {
+            fetchLiveGeminiModels(apiKey, baseUrl)
         }
     }
 

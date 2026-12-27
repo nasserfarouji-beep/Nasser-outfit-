@@ -380,4 +380,33 @@ class AtelierLogicTest {
         assertTrue(initial.toggleSelectionMode().isSelectionMode)
         assertEquals(com.example.data.web.BulkSelectionState(), allSelected.exit())
     }
+
+    @Test
+    fun `gemini direct REST helpers resolve URLs and expose catalog presets`() {
+        assertTrue(AiTryOnApiService.isGeminiRestUrl("https://generativelanguage.googleapis.com/v1beta/models"))
+        assertFalse(AiTryOnApiService.isGeminiRestUrl("https://api.fashn.ai/v1/run"))
+
+        assertEquals(
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent",
+            AiTryOnApiService.resolveGeminiGenerateUrl(
+                "https://generativelanguage.googleapis.com/v1beta/models",
+                "gemini-2.5-flash-image"
+            )
+        )
+        assertEquals(
+            "https://generativelanguage.googleapis.com/v1beta/models/custom-img:generateContent",
+            AiTryOnApiService.resolveGeminiGenerateUrl(
+                "https://generativelanguage.googleapis.com/v1beta/models/custom-img:generateContent",
+                "ignored"
+            )
+        )
+        assertEquals(
+            "https://generativelanguage.googleapis.com/v1beta/models",
+            AiTryOnApiService.resolveGeminiModelsListUrl(
+                "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent"
+            )
+        )
+        assertTrue(com.example.data.ai.AiModelCatalog.presets.any { it.provider == TryOnProvider.GEMINI_API })
+        assertTrue(com.example.data.ai.AiModelCatalog.presets.all { it.modelId.isNotBlank() && it.displayName.isNotBlank() })
+    }
 }

@@ -22,7 +22,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 /**
  * Zero-dependency encrypted preferences store backed by hardware-assisted Android Keystore
- * (AES-256-GCM) for securely persisting user-supplied Virtual Try-On API keys.
+ * (AES-256-GCM) for securely persisting per-provider Virtual Try-On API keys, URLs, and models.
  */
 class SecureApiKeyStore(context: Context) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -36,11 +36,60 @@ class SecureApiKeyStore(context: Context) {
     fun loadSnapshot(firebaseAvailable: Boolean = FirebaseRuntimeState.status.value.isInitialized): ApiConfigSnapshot {
         val providerId = prefs.getString(KEY_PROVIDER, null)
         val savedProvider = providerId?.let { TryOnProvider.fromId(it) }
-        val decryptedKey = readDecryptedKey()
-        val baseUrl = prefs.getString(KEY_BASE_URL, "").orEmpty()
-        val modelId = prefs.getString(KEY_MODEL_ID, "").orEmpty()
+        return if (savedProvider != null) {
+            loadProviderSnapshot(savedProvider, firebaseAvailable)
+        } else {
+            val legacyKey = readDecryptedKeyFor(KEY_API_CIPHERTEXT, KEY_API_IV)
+            val legacyUrl = prefs.getString(KEY_BASE_URL, "").orEmpty()
+            val legacyModel = prefs.getString(KEY_MODEL_ID, "").orEmpty()
+            ApiConfig.resolve(
+                savedProvider = null,
+                savedEncryptedKey = legacyKey,
+                savedBaseUrl = legacyUrl,
+                savedModelId = legacyModel,
+                firebaseAvailable = firebaseAvailable
+            )
+        }
+    }
+
+    /**
+     * Loads credentials stored specifically for [provider] so switching between
+     * Gemini API, FASHN, fal.ai, Replicate, and Custom REST never leaks or wipes keys.
+     */
+    fun loadProviderSnapshot(
+        provider: TryOnProvider,
+        firebaseAvailable: Boolean = FirebaseRuntimeState.status.value.isInitialized
+    ): ApiConfigSnapshot {
+        val legacyOwnerId = prefs.getString(KEY_PROVIDER, null)
+        val allowLegacyFallback = legacyOwnerId == null || legacyOwnerId == provider.id
+
+        val perProviderCipher = providerCipherKey(provider)
+        val perProviderIv = providerIvKey(provider)
+        val hasPerProviderKey = prefs.contains(perProviderCipher) && prefs.contains(perProviderIv)
+
+        val decryptedKey = when {
+            !provider.requiresApiKey -> ""
+            hasPerProviderKey -> readDecryptedKeyFor(perProviderCipher, perProviderIv)
+            allowLegacyFallback -> readDecryptedKeyFor(KEY_API_CIPHERTEXT, KEY_API_IV)
+            else -> ""
+        }
+
+        val baseUrl = when {
+            !provider.requiresApiKey -> provider.defaultBaseUrl
+            prefs.contains(providerBaseUrlKey(provider)) -> prefs.getString(providerBaseUrlKey(provider), "").orEmpty()
+            allowLegacyFallback -> prefs.getString(KEY_BASE_URL, "").orEmpty()
+            else -> ""
+        }
+
+        val modelId = when {
+            !provider.requiresApiKey -> provider.defaultModelId
+            prefs.contains(providerModelIdKey(provider)) -> prefs.getString(providerModelIdKey(provider), "").orEmpty()
+            allowLegacyFallback -> prefs.getString(KEY_MODEL_ID, "").orEmpty()
+            else -> ""
+        }
+
         return ApiConfig.resolve(
-            savedProvider = savedProvider,
+            savedProvider = provider,
             savedEncryptedKey = decryptedKey,
             savedBaseUrl = baseUrl,
             savedModelId = modelId,
@@ -49,8 +98,7 @@ class SecureApiKeyStore(context: Context) {
     }
 
     /**
-     * Switches the active Try-On engine without erasing any previously saved encrypted API key,
-     * endpoint URL, or model ID so users can toggle cleanly between Firebase AI, REST API, and Demo Mode.
+     * Switches the active Try-On engine without erasing any saved per-provider credentials.
      */
     fun selectProvider(provider: TryOnProvider) {
         prefs.edit()
@@ -63,13 +111,23 @@ class SecureApiKeyStore(context: Context) {
         val currentId = prefs.getString(KEY_PROVIDER, null)
         val current = currentId?.let { TryOnProvider.fromId(it) }
         if (current != null && current.requiresApiKey) return current
+
+        // Prefer the first REST provider that already has a saved encrypted key
+        val withKey = TryOnProvider.entries.firstOrNull { provider ->
+            provider.requiresApiKey &&
+                prefs.contains(providerCipherKey(provider)) &&
+                prefs.contains(providerIvKey(provider))
+        }
+        if (withKey != null) return withKey
+
         val baseUrl = prefs.getString(KEY_BASE_URL, "").orEmpty()
         return when {
+            baseUrl.contains("generativelanguage.googleapis.com", true) -> TryOnProvider.GEMINI_API
             baseUrl.contains("fal.", true) -> TryOnProvider.FAL_AI
             baseUrl.contains("replicate", true) -> TryOnProvider.REPLICATE
             baseUrl.contains("fashn", true) -> TryOnProvider.FASHN
             baseUrl.isNotBlank() && !baseUrl.startsWith("firebase://") && !baseUrl.startsWith("local://") -> TryOnProvider.CUSTOM_REST
-            else -> TryOnProvider.FASHN
+            else -> TryOnProvider.GEMINI_API
         }
     }
 
@@ -82,20 +140,30 @@ class SecureApiKeyStore(context: Context) {
         val editor = prefs.edit()
             .putString(KEY_PROVIDER, provider.id)
 
-        // Only overwrite endpoint/key/model fields when configuring a key-requiring REST provider
-        // so switching to Firebase AI or Demo Mode preserves saved REST credentials.
         if (provider.requiresApiKey) {
+            val cleanUrl = baseUrl.trim()
+            val cleanModel = modelId.trim()
             editor
-                .putString(KEY_BASE_URL, baseUrl.trim())
-                .putString(KEY_MODEL_ID, modelId.trim())
+                .putString(providerBaseUrlKey(provider), cleanUrl)
+                .putString(providerModelIdKey(provider), cleanModel)
+                // Also mirror into legacy keys for backward compatibility
+                .putString(KEY_BASE_URL, cleanUrl)
+                .putString(KEY_MODEL_ID, cleanModel)
 
             val trimmedKey = apiKey.trim()
             if (trimmedKey.isBlank()) {
-                editor.remove(KEY_API_CIPHERTEXT).remove(KEY_API_IV)
+                editor
+                    .remove(providerCipherKey(provider))
+                    .remove(providerIvKey(provider))
+                    .remove(KEY_API_CIPHERTEXT)
+                    .remove(KEY_API_IV)
             } else {
                 val encrypted = encrypt(trimmedKey)
                 if (encrypted != null) {
-                    editor.putString(KEY_API_CIPHERTEXT, encrypted.first)
+                    editor
+                        .putString(providerCipherKey(provider), encrypted.first)
+                        .putString(providerIvKey(provider), encrypted.second)
+                        .putString(KEY_API_CIPHERTEXT, encrypted.first)
                         .putString(KEY_API_IV, encrypted.second)
                 } else {
                     Log.e(TAG, "Encryption failed; refusing to store plaintext key.")
@@ -106,11 +174,19 @@ class SecureApiKeyStore(context: Context) {
         _configSnapshot.value = loadSnapshot()
     }
 
-    fun clearApiKey() {
-        prefs.edit()
-            .remove(KEY_API_CIPHERTEXT)
-            .remove(KEY_API_IV)
-            .commit()
+    fun clearApiKey(provider: TryOnProvider? = null) {
+        val target = provider ?: prefs.getString(KEY_PROVIDER, null)?.let { TryOnProvider.fromId(it) }
+        val editor = prefs.edit()
+        if (target != null) {
+            editor
+                .remove(providerCipherKey(target))
+                .remove(providerIvKey(target))
+        }
+        val activeId = prefs.getString(KEY_PROVIDER, null)
+        if (target == null || activeId == target.id) {
+            editor.remove(KEY_API_CIPHERTEXT).remove(KEY_API_IV)
+        }
+        editor.commit()
         _configSnapshot.value = loadSnapshot()
     }
 
@@ -158,7 +234,10 @@ class SecureApiKeyStore(context: Context) {
         _webSearchConfig.value = loadWebSearchConfig()
     }
 
-    private fun readDecryptedKey(): String = readDecryptedKeyFor(KEY_API_CIPHERTEXT, KEY_API_IV)
+    private fun providerCipherKey(provider: TryOnProvider) = "provider_${provider.id}_cipher"
+    private fun providerIvKey(provider: TryOnProvider) = "provider_${provider.id}_iv"
+    private fun providerBaseUrlKey(provider: TryOnProvider) = "provider_${provider.id}_base_url"
+    private fun providerModelIdKey(provider: TryOnProvider) = "provider_${provider.id}_model_id"
 
     private fun readDecryptedKeyFor(cipherKey: String, ivKey: String): String {
         val ciphertextB64 = prefs.getString(cipherKey, null) ?: return ""

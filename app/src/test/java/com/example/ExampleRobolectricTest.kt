@@ -329,4 +329,24 @@ class ExampleRobolectricTest {
         assertTrue(vector.width <= 1024 && vector.height <= 1024)
         assertTrue(vector.fileSizeBytes > 0L)
     }
+
+    @Test
+    fun `gemini live model parser prioritizes image models and nested error JSON extracts cleanly`() {
+        val modelsJson = """
+            {"models":[
+              {"name":"models/gemini-2.5-pro","supportedGenerationMethods":["generateContent"]},
+              {"name":"models/gemini-2.5-flash-image","supportedGenerationMethods":["generateContent"]},
+              {"name":"models/gemini-2.0-flash","supportedGenerationMethods":["generateContent"]},
+              {"name":"models/text-embedding-004","supportedGenerationMethods":["embedContent"]}
+            ]}
+        """.trimIndent()
+        val parsed = AiTryOnApiService.parseGeminiModelIds(modelsJson)
+        assertEquals(3, parsed.size)
+        assertEquals("gemini-2.5-flash-image", parsed.first())
+
+        val rawError = """{"error":{"code":400,"message":"API key not valid. Please pass a valid API key."}}"""
+        val msg = AiTryOnApiService.mapHttpErrorMessage("Gemini API", 400, rawError)
+        assertTrue(msg.contains("API key not valid"))
+        assertTrue(!msg.contains("{\"code\""))
+    }
 }

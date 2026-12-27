@@ -132,6 +132,9 @@ fun AtelierApp(
     val apiConfig by viewModel.apiConfig.collectAsStateWithLifecycle()
     val firebaseStatus by viewModel.firebaseStatus.collectAsStateWithLifecycle()
     val connectionTestState by viewModel.connectionTestState.collectAsStateWithLifecycle()
+    val liveGeminiModels by viewModel.liveGeminiModels.collectAsStateWithLifecycle()
+    val isLoadingLiveModels by viewModel.isLoadingLiveModels.collectAsStateWithLifecycle()
+    val liveModelsError by viewModel.liveModelsError.collectAsStateWithLifecycle()
     val webSearchConfig by viewModel.webSearchConfig.collectAsStateWithLifecycle()
     val urlPreviewState by viewModel.urlPreviewState.collectAsStateWithLifecycle()
     val webSearchResults by viewModel.webSearchResults.collectAsStateWithLifecycle()
@@ -513,6 +516,10 @@ fun AtelierApp(
                                     apiConfig = apiConfig,
                                     firebaseStatus = firebaseStatus,
                                     connectionTestState = connectionTestState,
+                                    liveGeminiModels = liveGeminiModels,
+                                    isLoadingLiveModels = isLoadingLiveModels,
+                                    liveModelsError = liveModelsError,
+                                    loadProviderConfig = viewModel::loadProviderConfig,
                                     storageBytes = storageBytes,
                                     isOnline = isOnline,
                                     onAddBasePhoto = { sourceSheetTarget = CaptureTarget.BASE_PHOTO to WardrobeCategory.ALL },
@@ -524,8 +531,10 @@ fun AtelierApp(
                                     onSelectJpegQuality = viewModel::setJpegQuality,
                                     onToggleWatermark = viewModel::setIncludeWatermark,
                                     onSaveApiSettings = viewModel::saveApiSettings,
-                                    onClearApiKey = viewModel::clearApiKey,
+                                    onSaveAndTestApiSettings = viewModel::saveAndTestApiSettings,
+                                    onClearApiKey = { provider -> viewModel.clearApiKey(provider) },
                                     onTestApiConnection = viewModel::testApiConnection,
+                                    onFetchLiveGeminiModels = viewModel::fetchLiveGeminiModels,
                                     onClearCache = viewModel::clearTempCache
                                 )
                             }
