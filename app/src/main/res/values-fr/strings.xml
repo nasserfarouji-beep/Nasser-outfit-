@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">Nasser Outfit</string>
+    <string name="brand_wordmark">NASSER OUTFIT</string>
+    <string name="brand_subtitle">Dressing 3D &amp; Styliste IA</string>
+    <string name="nav_studio">Dressing</string>
+    <string name="nav_wardrobe">Garde-robe</string>
+    <string name="nav_looks">Looks</string>
+    <string name="nav_settings">Réglages</string>
+    <string name="category_all">Tout</string>
+    <string name="category_tops">Hauts</string>
+    <string name="category_bottoms">Bas</string>
+    <string name="category_full_outfits">Tenues</string>
+    <string name="category_shoes">Chaussures</string>
+    <string name="category_accessories">Accessoires</string>
+    <string name="action_retry">Réessayer</string>
+    <string name="action_cancel">Annuler</string>
+    <string name="action_delete">Supprimer</string>
+    <string name="action_done">OK</string>
+    <string name="camera_permission_title">Accès caméra requis</string>
+    <string name="camera_permission_rationale">Nasser Outfit utilise votre caméra localement pour capturer vos pièces et photos. Rien n\'est envoyé sans votre accord.</string>
+    <string name="camera_permission_denied_message">Autorisation caméra désactivée. Activez-la dans les Réglages ou choisissez une photo de la galerie.</string>
+</resources>

@@ -26,7 +26,11 @@ data class WardrobeItemEntity(
     val filePath: String,
     val fileSizeBytes: Long,
     val isSample: Boolean = false,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val isFavorite: Boolean = false,
+    val priceAmount: Double = 0.0,
+    val wearCount: Int = 0,
+    val lastWornAt: Long = 0L
 )
 
 @Entity(tableName = "saved_looks")
@@ -51,5 +55,27 @@ data class OutfitPresetEntity(
     val bottomOrOutfitId: Long? = null,
     val shoesId: Long? = null,
     val accessoryIdsCsv: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "planned_outfits")
+data class PlannedOutfitEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val dateIso: String,
+    val title: String,
+    val itemSummary: String,
+    val occasion: String = "",
+    val worn: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "wishlist_items")
+data class WishlistItemEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val category: String,
+    val styleTag: String = "casual",
+    val notes: String = "",
+    val purchased: Boolean = false,
     val createdAt: Long = System.currentTimeMillis()
 )

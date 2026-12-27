@@ -1,0 +1,705 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: #0E0E11; touch-action: none;
+    user-select: none; -webkit-user-select: none; font-family: system-ui, sans-serif;
+  }
+  canvas { display: block; width: 100%; height: 100%; }
+  #hudBadge {
+    position: absolute; top: 10px; left: 10px; padding: 4px 10px;
+    border-radius: 999px; font-size: 11px; font-weight: 600;
+    color: #F5F5F7; background: rgba(14,14,17,0.58);
+    border: 1px solid rgba(255,255,255,0.16); pointer-events: none;
+    backdrop-filter: blur(6px);
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hudBadge">3D · 178 cm</div>
+<script>
+(function() {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const badge = document.getElementById('hudBadge');
+
+  let W = 360, H = 560, DPR = Math.min(window.devicePixelRatio || 1, 2);
+  function resize() {
+    W = window.innerWidth || 360;
+    H = window.innerHeight || 560;
+    canvas.width = Math.max(1, Math.floor(W * DPR));
+    canvas.height = Math.max(1, Math.floor(H * DPR));
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  const state = {
+    profile: 'man',
+    skinHex: '#D4A076',
+    hairStyle: 'm_short',
+    hairHex: '#3B281E',
+    buildScale: 1.0,
+    heightScale: 1.0,
+    heightCm: 178,
+    pose: 'standing',
+    breathing: true,
+    background: 'studio_dark',
+    customBgHex: '#1B2432',
+    themePrimary: '#D4AF37',
+    themeBg: '#0E0E11',
+    photoBgDataUrl: '',
+    customGlbLabel: '',
+    garments: []
+  };
+
+  let yaw = 0.24, pitch = 0.12, zoom = 1.0;
+  let targetYaw = yaw, targetPitch = pitch, targetZoom = zoom;
+  let autoRotate = false;
+  let timeSec = 0;
+  let photoImg = null, lastPhotoUrl = '';
+
+  const PROFILES = {
+    man:          { h: 1.78, headRatio: 7.5,  sh: 0.45, hip: 0.34, stoop: 0.0,  waistPinch: 0.86, fem: false, child: false },
+    woman:        { h: 1.65, headRatio: 7.5,  sh: 0.38, hip: 0.37, stoop: 0.0,  waistPinch: 0.72, fem: true,  child: false },
+    boy:          { h: 1.28, headRatio: 6.0,  sh: 0.28, hip: 0.23, stoop: 0.0,  waistPinch: 0.94, fem: false, child: true  },
+    girl:         { h: 1.27, headRatio: 6.0,  sh: 0.27, hip: 0.23, stoop: 0.0,  waistPinch: 0.90, fem: true,  child: true  },
+    senior_man:   { h: 1.72, headRatio: 7.25, sh: 0.43, hip: 0.35, stoop: 0.14, waistPinch: 0.95, fem: false, child: false },
+    senior_woman: { h: 1.60, headRatio: 7.25, sh: 0.37, hip: 0.38, stoop: 0.13, waistPinch: 0.86, fem: true,  child: false }
+  };
+
+  function hexToRgb(hex) {
+    if (!hex || typeof hex !== 'string') return [180, 180, 185];
+    let h = hex.replace('#', '').trim();
+    if (h.length === 3) h = h[0]+h[0]+h[1]+h[1]+h[2]+h[2];
+    const n = parseInt(h, 16);
+    if (isNaN(n)) return [180, 180, 185];
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  function shadeHex(hex, factor, sheenBoost) {
+    const [r, g, b] = hexToRgb(hex);
+    const sp = (sheenBoost || 0) * 65;
+    const rr = Math.min(255, Math.max(0, Math.round(r * factor + sp)));
+    const gg = Math.min(255, Math.max(0, Math.round(g * factor + sp)));
+    const bb = Math.min(255, Math.max(0, Math.round(b * factor + sp)));
+    return `rgb(${rr},${gg},${bb})`;
+  }
+
+  function rotatePoint(x, y, z, cy, sy, cp, sp) {
+    const x1 = x * cy - z * sy;
+    const z1 = x * sy + z * cy;
+    const y2 = y * cp - z1 * sp;
+    const z2 = y * sp + z1 * cp;
+    return [x1, y2, z2];
+  }
+
+  const patternCache = {};
+  function getPattern(patternId, baseHex) {
+    if (!patternId || patternId === 'solid') return null;
+    const key = patternId + '_' + baseHex;
+    if (patternCache[key]) return patternCache[key];
+    const pc = document.createElement('canvas');
+    pc.width = 32; pc.height = 32;
+    const px = pc.getContext('2d');
+    px.fillStyle = baseHex;
+    px.fillRect(0, 0, 32, 32);
+    if (patternId === 'stripes') {
+      px.fillStyle = 'rgba(255,255,255,0.22)';
+      for (let i = 0; i < 32; i += 8) px.fillRect(i, 0, 3, 32);
+    } else if (patternId === 'plaid') {
+      px.fillStyle = 'rgba(255,255,255,0.18)';
+      px.fillRect(0, 8, 32, 4); px.fillRect(8, 0, 4, 32);
+      px.fillStyle = 'rgba(0,0,0,0.22)';
+      px.fillRect(0, 22, 32, 3); px.fillRect(22, 0, 3, 32);
+    } else if (patternId === 'polka') {
+      px.fillStyle = 'rgba(255,255,255,0.45)';
+      [[8,8],[24,8],[16,20],[0,24],[32,24]].forEach(([a,b])=>{
+        px.beginPath(); px.arc(a,b,2.8,0,Math.PI*2); px.fill();
+      });
+    } else if (patternId === 'floral') {
+      px.fillStyle = 'rgba(255,215,220,0.6)';
+      [[8,10],[22,22]].forEach(([a,b])=>{
+        px.beginPath(); px.arc(a,b,4,0,Math.PI*2); px.fill();
+        px.fillStyle = 'rgba(212,175,55,0.85)';
+        px.beginPath(); px.arc(a,b,1.6,0,Math.PI*2); px.fill();
+        px.fillStyle = 'rgba(255,215,220,0.6)';
+      });
+    } else if (patternId === 'camo') {
+      px.fillStyle = 'rgba(40,56,36,0.55)';
+      px.fillRect(2,2,14,9); px.fillRect(16,18,14,10);
+      px.fillStyle = 'rgba(130,115,82,0.5)';
+      px.fillRect(14,4,12,8); px.fillRect(0,16,12,10);
+    } else if (patternId === 'zellige') {
+      px.strokeStyle = 'rgba(255,255,255,0.36)';
+      px.lineWidth = 1.2;
+      px.beginPath();
+      px.moveTo(16,2); px.lineTo(30,16); px.lineTo(16,30); px.lineTo(2,16); px.closePath();
+      px.stroke();
+      px.fillStyle = 'rgba(212,175,55,0.55)';
+      px.beginPath(); px.arc(16,16,4,0,Math.PI*2); px.fill();
+    } else if (patternId === 'sfifa') {
+      px.fillStyle = 'rgba(212,175,55,0.88)';
+      px.fillRect(14, 0, 4, 32);
+      px.fillStyle = 'rgba(255,245,200,0.65)';
+      for (let y = 2; y < 32; y += 6) px.fillRect(15, y, 2, 2);
+    }
+    const pat = ctx.createPattern(pc, 'repeat');
+    patternCache[key] = pat;
+    return pat;
+  }
+
+  function drawBackground() {
+    const bg = state.background;
+    if (bg === 'transparent') {
+      const s = 20;
+      for (let y = 0; y < H; y += s) {
+        for (let x = 0; x < W; x += s) {
+          ctx.fillStyle = ((x/s + y/s) % 2 === 0) ? '#3A3A44' : '#26262E';
+          ctx.fillRect(x, y, s, s);
+        }
+      }
+      return;
+    }
+    if (bg === 'photo' && photoImg && photoImg.complete) {
+      const r = Math.max(W / photoImg.width, H / photoImg.height);
+      const nw = photoImg.width * r, nh = photoImg.height * r;
+      ctx.drawImage(photoImg, (W - nw) / 2, (H - nh) / 2, nw, nh);
+      return;
+    }
+    if (bg === 'custom') {
+      const g = ctx.createLinearGradient(0, 0, 0, H);
+      g.addColorStop(0, shadeHex(state.customBgHex, 1.15));
+      g.addColorStop(1, shadeHex(state.customBgHex, 0.65));
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); return;
+    }
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    if (bg === 'studio_light') {
+      g.addColorStop(0, '#FFFFFF'); g.addColorStop(0.72, '#E9ECF2'); g.addColorStop(1, '#CFD5E0');
+    } else if (bg === 'theme_gradient') {
+      g.addColorStop(0, state.themeBg || '#0E0E11');
+      g.addColorStop(0.55, shadeHex(state.themePrimary || '#D4AF37', 0.35));
+      g.addColorStop(1, '#09090D');
+    } else if (bg === 'runway') {
+      g.addColorStop(0, '#111017'); g.addColorStop(0.65, '#1D1B24'); g.addColorStop(1, '#2D2832');
+    } else if (bg === 'boutique') {
+      g.addColorStop(0, '#F5EFE6'); g.addColorStop(0.7, '#E6D9C7'); g.addColorStop(1, '#CBB79C');
+    } else if (bg === 'dressing') {
+      g.addColorStop(0, '#DFD2C3'); g.addColorStop(0.7, '#C4B09B'); g.addColorStop(1, '#9E8770');
+    } else if (bg === 'riad') {
+      g.addColorStop(0, '#0C5242'); g.addColorStop(0.58, '#17755E'); g.addColorStop(1, '#123A36');
+    } else if (bg === 'street') {
+      g.addColorStop(0, '#627A94'); g.addColorStop(0.55, '#415061'); g.addColorStop(1, '#23282E');
+    } else if (bg === 'garden') {
+      g.addColorStop(0, '#8AC2DE'); g.addColorStop(0.5, '#68A36E'); g.addColorStop(1, '#274E2E');
+    } else if (bg === 'beach') {
+      g.addColorStop(0, '#6CC4EA'); g.addColorStop(0.55, '#2992BC'); g.addColorStop(1, '#E6CE9E');
+    } else if (bg === 'mountain') {
+      g.addColorStop(0, '#89B0D4'); g.addColorStop(0.58, '#4F6A85'); g.addColorStop(1, '#273645');
+    } else if (bg === 'neon') {
+      g.addColorStop(0, '#0D0826'); g.addColorStop(0.55, '#240F4A'); g.addColorStop(1, '#0F2A40');
+    } else {
+      g.addColorStop(0, '#1B1B22'); g.addColorStop(0.68, '#121217'); g.addColorStop(1, '#0A0A0E');
+    }
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+
+    // Decorative architectural hints per scene
+    if (bg === 'riad') {
+      ctx.strokeStyle = 'rgba(212,175,55,0.28)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(W/2, H*0.42, W*0.36, Math.PI, 0); ctx.lineTo(W*0.86, H*0.78); ctx.lineTo(W*0.14, H*0.78); ctx.closePath(); ctx.stroke();
+      ctx.fillStyle = 'rgba(53,184,166,0.25)'; ctx.fillRect(W*0.16, H*0.79, W*0.68, H*0.12);
+    } else if (bg === 'runway') {
+      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      ctx.beginPath(); ctx.moveTo(W*0.28, H*0.62); ctx.lineTo(W*0.72, H*0.62); ctx.lineTo(W*0.95, H); ctx.lineTo(W*0.05, H); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = state.themePrimary || '#D4AF37'; ctx.lineWidth = 1.5; ctx.globalAlpha = 0.5;
+      ctx.beginPath(); ctx.moveTo(W*0.28, H*0.62); ctx.lineTo(W*0.05, H); ctx.moveTo(W*0.72, H*0.62); ctx.lineTo(W*0.95, H); ctx.stroke(); ctx.globalAlpha = 1;
+    } else if (bg === 'neon') {
+      ctx.fillStyle = 'rgba(184,240,60,0.16)'; ctx.beginPath(); ctx.arc(W*0.2, H*0.25, 90, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = 'rgba(255,93,58,0.16)'; ctx.beginPath(); ctx.arc(W*0.82, H*0.45, 110, 0, Math.PI*2); ctx.fill();
+    } else if (bg === 'mountain') {
+      ctx.fillStyle = 'rgba(30,44,60,0.65)';
+      ctx.beginPath(); ctx.moveTo(0,H*0.7); ctx.lineTo(W*0.25,H*0.42); ctx.lineTo(W*0.52,H*0.62); ctx.lineTo(W*0.78,H*0.38); ctx.lineTo(W,H*0.68); ctx.lineTo(W,H); ctx.lineTo(0,H); ctx.closePath(); ctx.fill();
+    } else if (bg === 'boutique' || bg === 'dressing') {
+      ctx.strokeStyle = 'rgba(120,95,65,0.22)'; ctx.lineWidth = 2;
+      ctx.strokeRect(W*0.18, H*0.14, W*0.64, H*0.60);
+    }
+
+    // Subtle studio spotlight
+    const rg = ctx.createRadialGradient(W/2, H*0.42, 10, W/2, H*0.42, Math.max(W,H)*0.55);
+    rg.addColorStop(0, 'rgba(255,255,255,0.12)');
+    rg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = rg;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  function render() {
+    timeSec += 0.016;
+    if (autoRotate) targetYaw += 0.012;
+    yaw += (targetYaw - yaw) * 0.16;
+    pitch += (targetPitch - pitch) * 0.16;
+    zoom += (targetZoom - zoom) * 0.16;
+
+    drawBackground();
+
+    const p = PROFILES[state.profile] || PROFILES.man;
+    const scaleH = state.heightScale || 1.0;
+    const bScale = state.buildScale || 1.0;
+    const breath = state.breathing ? Math.sin(timeSec * 2.0) * 0.009 : 0;
+
+    const cy = Math.cos(yaw), sy = Math.sin(yaw);
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+
+    const worldScale = Math.min(W, H) * 0.41 * zoom * (0.72 + (p.h / 1.78) * 0.28) * scaleH;
+    const originX = W / 2;
+    const originY = H * 0.54;
+
+    function proj(x, y, z) {
+      const [rx, ry, rz] = rotatePoint(x, y, z, cy, sy, cp, sp);
+      const persp = 3.2 / (3.2 - rz);
+      return {
+        x: originX + rx * worldScale * persp,
+        y: originY - ry * worldScale * persp,
+        z: rz,
+        s: worldScale * persp
+      };
+    }
+
+    // Floor turntable ellipse shadow
+    const fl = proj(0, -0.92, 0);
+    ctx.save();
+    ctx.translate(fl.x, fl.y);
+    ctx.scale(1, Math.max(0.18, Math.abs(Math.sin(pitch)) * 0.9 + 0.20));
+    const fg = ctx.createRadialGradient(0, 0, 8, 0, 0, worldScale * 0.56);
+    fg.addColorStop(0, 'rgba(0,0,0,0.45)');
+    fg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = fg;
+    ctx.beginPath(); ctx.arc(0, 0, worldScale * 0.56, 0, Math.PI*2); ctx.fill();
+    ctx.strokeStyle = 'rgba(212,175,55,0.30)'; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.arc(0, 0, worldScale * 0.42, 0, Math.PI*2); ctx.stroke();
+    ctx.restore();
+
+    // Primitive draw queue sorted back-to-front by Z
+    const prims = [];
+    function pushCapsule(p1, p2, r1, r2, colorHex, pattern, sheen, outline) {
+      const a = proj(p1[0], p1[1], p1[2]);
+      const b = proj(p2[0], p2[1], p2[2]);
+      prims.push({
+        z: (a.z + b.z) * 0.5,
+        draw: () => {
+          const dx = b.x - a.x, dy = b.y - a.y;
+          const len = Math.hypot(dx, dy) || 1;
+          const nx = -dy / len, ny = dx / len;
+          const ra = Math.max(1.5, r1 * a.s);
+          const rb = Math.max(1.5, r2 * b.s);
+          ctx.beginPath();
+          ctx.moveTo(a.x + nx * ra, a.y + ny * ra);
+          ctx.lineTo(b.x + nx * rb, b.y + ny * rb);
+          ctx.arc(b.x, b.y, rb, Math.atan2(ny, nx), Math.atan2(-ny, -nx));
+          ctx.lineTo(a.x - nx * ra, a.y - ny * ra);
+          ctx.arc(a.x, a.y, ra, Math.atan2(-ny, -nx), Math.atan2(ny, nx));
+          ctx.closePath();
+          const lg = ctx.createLinearGradient(
+            Math.min(a.x,b.x) - Math.max(ra,rb), a.y,
+            Math.max(a.x,b.x) + Math.max(ra,rb), b.y
+          );
+          const pat = getPattern(pattern, colorHex);
+          lg.addColorStop(0, shadeHex(colorHex, 1.18, sheen));
+          lg.addColorStop(0.55, colorHex);
+          lg.addColorStop(1, shadeHex(colorHex, 0.62, 0));
+          ctx.fillStyle = pat || lg;
+          ctx.fill();
+          if (pat) {
+            ctx.fillStyle = lg;
+            ctx.globalAlpha = 0.28;
+            ctx.fill();
+            ctx.globalAlpha = 1;
+          }
+          if (outline) {
+            ctx.strokeStyle = outline;
+            ctx.lineWidth = 1;
+            ctx.stroke();
+          }
+        }
+      });
+    }
+
+    function pushSphere(pt, r, colorHex, sheen, ryScale) {
+      const c = proj(pt[0], pt[1], pt[2]);
+      prims.push({
+        z: c.z,
+        draw: () => {
+          const rad = Math.max(2, r * c.s);
+          ctx.save();
+          ctx.translate(c.x, c.y);
+          ctx.scale(1, ryScale || 1);
+          const rg = ctx.createRadialGradient(-rad*0.28, -rad*0.32, rad*0.1, 0, 0, rad);
+          rg.addColorStop(0, shadeHex(colorHex, 1.24, sheen));
+          rg.addColorStop(0.65, colorHex);
+          rg.addColorStop(1, shadeHex(colorHex, 0.58, 0));
+          ctx.fillStyle = rg;
+          ctx.beginPath(); ctx.arc(0, 0, rad, 0, Math.PI*2); ctx.fill();
+          ctx.restore();
+        }
+      });
+    }
+
+    function pushBox(pt, w, h, d, colorHex, pattern, sheen) {
+      const c = proj(pt[0], pt[1], pt[2]);
+      prims.push({
+        z: c.z,
+        draw: () => {
+          const ww = Math.max(2, (w * (0.7 + 0.3 * Math.abs(cy)) + d * 0.35 * Math.abs(sy)) * c.s);
+          const hh = Math.max(2, h * c.s);
+          const pat = getPattern(pattern, colorHex);
+          ctx.save();
+          ctx.fillStyle = pat || colorHex;
+          ctx.beginPath();
+          ctx.roundRect(c.x - ww/2, c.y - hh/2, ww, hh, Math.min(8, ww*0.18));
+          ctx.fill();
+          const lg = ctx.createLinearGradient(c.x - ww/2, c.y, c.x + ww/2, c.y);
+          lg.addColorStop(0, 'rgba(255,255,255,' + (0.14 + (sheen||0)*0.2) + ')');
+          lg.addColorStop(1, 'rgba(0,0,0,0.28)');
+          ctx.fillStyle = lg;
+          ctx.fill();
+          ctx.restore();
+        }
+      });
+    }
+
+    // Anatomical proportions derived from profile table §6.1
+    const headR = p.child ? 0.148 : 0.125;
+    const shHalf = (p.sh / 0.45) * 0.23 * bScale;
+    const hipHalf = (p.hip / 0.34) * 0.16 * bScale;
+    const waistHalf = hipHalf * p.waistPinch;
+    const stoopZ = p.stoop;
+
+    const headY = p.child ? 0.64 : 0.72;
+    const neckY = headY - headR * 1.15;
+    const shY = neckY - 0.08 + breath;
+    const waistY = shY - (p.child ? 0.33 : 0.42);
+    const hipY = waistY - 0.16;
+    const kneeY = -0.45;
+    const ankleY = -0.84;
+
+    // Pose offsets
+    const hipShift = state.pose === 'contrapposto' ? 0.045 : 0;
+    const armOut = state.pose === 'arms_out' ? 0.20 : 0.03;
+    const walkSwing = state.pose === 'walking' ? 0.14 : 0;
+
+    // Lookup garments by zone
+    const byZone = {};
+    (state.garments || []).forEach(g => {
+      if (!byZone[g.zone]) byZone[g.zone] = [];
+      byZone[g.zone].push(g);
+    });
+    const first = z => (byZone[z] && byZone[z][0]) || null;
+
+    const gTop = first('tops');
+    const gKnit = first('knits');
+    const gOuter = first('outerwear');
+    const gOutfit = first('outfits') || first('moroccan');
+    const gBottom = first('bottoms');
+    const gLegs = first('legs');
+    const gFeet = first('feet');
+    const gSwim = first('swimwear');
+    const gHead = first('head');
+    const gWaist = (byZone['waist'] || [])[0] || null;
+    const gBag = first('bags');
+
+    const skin = state.skinHex;
+    const baseNeutral = '#6F737E';
+
+    // Head & Neck
+    pushCapsule([0, shY, stoopZ * 0.4], [0, neckY + 0.05, stoopZ * 0.85], 0.058, 0.052, skin, 'solid', 0.05);
+    pushSphere([0, headY, stoopZ], headR, skin, 0.08, 1.14);
+
+    // Facial features (subtle eyes & brows on front face)
+    if (Math.cos(yaw) > -0.25) {
+      const eyeY = headY + 0.015, eyeZ = stoopZ + headR * 0.92;
+      pushSphere([-0.042, eyeY, eyeZ], 0.013, '#1D1816', 0.5);
+      pushSphere([0.042, eyeY, eyeZ], 0.013, '#1D1816', 0.5);
+    }
+
+    // Hairstyles (6 male + 6 female)
+    const hair = state.hairHex;
+    const hs = state.hairStyle || 'm_short';
+    if (!gHead || gHead.meshType === 'headband' || gHead.meshType === 'tiara' || gHead.meshType === 'headphones') {
+      if (hs === 'm_buzz') {
+        pushSphere([0, headY + 0.045, stoopZ - 0.01], headR * 1.02, shadeHex(hair, 1.05), 0.04, 0.85);
+      } else if (hs === 'm_afro' || hs === 'f_curly_vol') {
+        pushSphere([0, headY + 0.055, stoopZ - 0.015], headR * 1.28, hair, 0.05, 1.04);
+      } else if (hs === 'm_long' || hs === 'f_long_straight' || hs === 'f_wavy') {
+        pushSphere([0, headY + 0.05, stoopZ - 0.015], headR * 1.08, hair, 0.16, 1.0);
+        pushCapsule([-headR*0.88, headY + 0.02, stoopZ - 0.04], [-headR*0.95, headY - 0.28, stoopZ - 0.05], 0.048, 0.042, hair, 'solid', 0.12);
+        pushCapsule([headR*0.88, headY + 0.02, stoopZ - 0.04], [headR*0.95, headY - 0.28, stoopZ - 0.05], 0.048, 0.042, hair, 'solid', 0.12);
+        pushCapsule([0, headY - 0.02, stoopZ - 0.09], [0, headY - 0.30, stoopZ - 0.11], headR*0.9, headR*0.82, hair, 'solid', 0.10);
+      } else if (hs === 'f_bob') {
+        pushSphere([0, headY + 0.05, stoopZ - 0.01], headR * 1.1, hair, 0.15, 0.96);
+        pushCapsule([-headR*0.92, headY + 0.01, stoopZ - 0.03], [-headR*0.94, headY - 0.14, stoopZ - 0.03], 0.045, 0.045, hair, 'solid', 0.12);
+        pushCapsule([headR*0.92, headY + 0.01, stoopZ - 0.03], [headR*0.94, headY - 0.14, stoopZ - 0.03], 0.045, 0.045, hair, 'solid', 0.12);
+      } else if (hs === 'f_bun') {
+        pushSphere([0, headY + 0.05, stoopZ - 0.01], headR * 1.04, hair, 0.16, 0.92);
+        pushSphere([0, headY + headR * 1.18, stoopZ - 0.06], headR * 0.45, hair, 0.16, 1.0);
+      } else if (hs === 'f_ponytail') {
+        pushSphere([0, headY + 0.05, stoopZ - 0.01], headR * 1.04, hair, 0.16, 0.92);
+        pushCapsule([0, headY + 0.04, stoopZ - 0.13], [0, headY - 0.25, stoopZ - 0.20], 0.048, 0.032, hair, 'solid', 0.15);
+      } else {
+        pushSphere([0, headY + 0.055, stoopZ - 0.012], headR * 1.05, hair, 0.10, 0.88);
+      }
+    }
+
+    // Core body + base neutral layer (always clothed underneath!)
+    const upperGarment = gOuter || gKnit || gTop || gOutfit || gSwim;
+    const torsoHex = upperGarment ? upperGarment.colorHex : baseNeutral;
+    const torsoPat = upperGarment ? upperGarment.pattern : 'solid';
+    const torsoSheen = upperGarment ? (upperGarment.material === 'satin' ? 0.8 : upperGarment.material === 'leather' ? 0.55 : 0.12) : 0.05;
+
+    pushCapsule([0, waistY, stoopZ * 0.2], [0, shY, stoopZ * 0.55], waistHalf * 1.05, shHalf * 0.92, torsoHex, torsoPat, torsoSheen);
+    pushCapsule([hipShift, hipY, 0], [0, waistY, stoopZ * 0.2], hipHalf * 0.98, waistHalf * 1.05, (gOutfit ? gOutfit.colorHex : (gBottom ? gBottom.colorHex : baseNeutral)), (gOutfit ? gOutfit.pattern : (gBottom ? gBottom.pattern : 'solid')), 0.08);
+
+    // Legs & Trousers / Skirts / Dresses / Djellaba / Caftan
+    const fullSkirt = gOutfit && ['dress_short','dress_midi','dress_long','djellaba','djellaba_f','caftan','takchita','gandoura'].includes(gOutfit.meshType);
+    const isSkirt = gBottom && gBottom.meshType.startsWith('skirt');
+
+    const legColor = gBottom ? gBottom.colorHex : (gOutfit ? gOutfit.colorHex : (gLegs ? gLegs.colorHex : skin));
+    const legPat = gBottom ? gBottom.pattern : (gOutfit ? gOutfit.pattern : 'solid');
+    const isShortBottom = gBottom && ['shorts','bermuda'].includes(gBottom.meshType);
+
+    if (fullSkirt) {
+      const hemY = gOutfit.meshType === 'dress_short' ? -0.22 : (gOutfit.meshType === 'dress_midi' ? -0.52 : -0.82);
+      const flare = (gOutfit.meshType === 'caftan' || gOutfit.meshType === 'takchita') ? 1.55 : 1.25;
+      pushCapsule([hipShift, hipY, 0], [0, hemY, 0], hipHalf * 1.08, hipHalf * flare, gOutfit.colorHex, gOutfit.pattern, torsoSheen);
+      if (gOutfit.pattern === 'sfifa') {
+        pushBox([0, (shY + hemY)/2, 0.14], 0.032, (shY - hemY) * 0.92, 0.02, '#D4AF37', 'solid', 0.8);
+      }
+      if (['djellaba','djellaba_f'].includes(gOutfit.meshType)) {
+        pushSphere([0, headY + 0.05, stoopZ - 0.06], headR * 1.18, gOutfit.colorHex, 0.1, 1.05);
+      }
+    } else if (isSkirt) {
+      const hemY = gBottom.meshType === 'skirt_mini' ? -0.18 : (gBottom.meshType === 'skirt_midi' ? -0.48 : -0.78);
+      pushCapsule([hipShift, hipY, 0], [0, hemY, 0], hipHalf * 1.04, gBottom.meshType === 'skirt_pencil' ? hipHalf * 0.92 : hipHalf * 1.4, gBottom.colorHex, gBottom.pattern, 0.15);
+      pushCapsule([-hipHalf*0.48, hemY, walkSwing*0.3], [-hipHalf*0.46, ankleY, -walkSwing*0.2], 0.062, 0.044, gLegs ? gLegs.colorHex : skin, 'solid', 0.06);
+      pushCapsule([hipHalf*0.48, hemY, -walkSwing*0.3], [hipHalf*0.46, ankleY, walkSwing*0.2], 0.062, 0.044, gLegs ? gLegs.colorHex : skin, 'solid', 0.06);
+    } else {
+      const lFootZ = walkSwing, rFootZ = -walkSwing;
+      const upperLegCol = (gBottom || gOutfit || gSwim) ? (gBottom ? gBottom.colorHex : (gOutfit ? gOutfit.colorHex : gSwim.colorHex)) : baseNeutral;
+      const lowLegCol = isShortBottom ? (gLegs ? gLegs.colorHex : skin) : legColor;
+      const rLeg = (gBottom && gBottom.meshType === 'pants_wide') ? 0.095 : (gBottom && gBottom.meshType === 'sarouel' ? 0.115 : 0.078);
+      // Left leg
+      pushCapsule([-hipHalf*0.50 + hipShift, hipY, 0], [-hipHalf*0.48, kneeY, lFootZ*0.5], rLeg, rLeg*0.84, upperLegCol, legPat, 0.08);
+      pushCapsule([-hipHalf*0.48, kneeY, lFootZ*0.5], [-hipHalf*0.48, ankleY, lFootZ], isShortBottom ? 0.056 : rLeg*0.82, isShortBottom ? 0.042 : rLeg*0.72, lowLegCol, legPat, 0.08);
+      // Right leg
+      pushCapsule([hipHalf*0.50 + hipShift, hipY, 0], [hipHalf*0.48, kneeY, rFootZ*0.5], rLeg, rLeg*0.84, upperLegCol, legPat, 0.08);
+      pushCapsule([hipHalf*0.48, kneeY, rFootZ*0.5], [hipHalf*0.48, ankleY, rFootZ], isShortBottom ? 0.056 : rLeg*0.82, isShortBottom ? 0.042 : rLeg*0.72, lowLegCol, legPat, 0.08);
+    }
+
+    // Outerwear open front lapel hint
+    if (gOuter) {
+      const coatLen = ['trench','overcoat'].includes(gOuter.meshType) ? -0.42 : (gOuter.meshType === 'blazer' ? waistY - 0.12 : waistY - 0.04);
+      pushBox([-shHalf*0.48, (shY + coatLen)/2, 0.06], shHalf*0.78, shY - coatLen, 0.18, gOuter.colorHex, gOuter.pattern, torsoSheen);
+      pushBox([shHalf*0.48, (shY + coatLen)/2, 0.06], shHalf*0.78, shY - coatLen, 0.18, gOuter.colorHex, gOuter.pattern, torsoSheen);
+    }
+
+    // Arms & Sleeves
+    const hasLongSleeve = gOuter || gKnit || (gOutfit && !gOutfit.meshType.startsWith('dress_')) || (gTop && ['shirt','shirt_wide','blouse'].includes(gTop.meshType));
+    const sleeveCol = hasLongSleeve ? (gOuter ? gOuter.colorHex : (gKnit ? gKnit.colorHex : (gTop ? gTop.colorHex : gOutfit.colorHex))) : (gTop ? gTop.colorHex : skin);
+    const armR = gOuter && gOuter.meshType === 'puffer' ? 0.072 : 0.050 * bScale;
+    const elbowY = shY - 0.28, handY = waistY - 0.16;
+    // Left arm
+    pushCapsule([-shHalf*0.95, shY - 0.02, stoopZ*0.4], [-shHalf - armOut, elbowY, -walkSwing*0.5], armR, armR*0.88, gTop && !hasLongSleeve ? gTop.colorHex : sleeveCol, torsoPat, torsoSheen);
+    pushCapsule([-shHalf - armOut, elbowY, -walkSwing*0.5], [-shHalf - armOut*1.15, handY, -walkSwing], hasLongSleeve ? armR*0.84 : 0.040, hasLongSleeve ? armR*0.72 : 0.036, hasLongSleeve ? sleeveCol : skin, torsoPat, torsoSheen);
+    pushSphere([-shHalf - armOut*1.15, handY - 0.02, -walkSwing], 0.042, skin, 0.08);
+    // Right arm
+    pushCapsule([shHalf*0.95, shY - 0.02, stoopZ*0.4], [shHalf + armOut, elbowY, walkSwing*0.5], armR, armR*0.88, gTop && !hasLongSleeve ? gTop.colorHex : sleeveCol, torsoPat, torsoSheen);
+    pushCapsule([shHalf + armOut, elbowY, walkSwing*0.5], [shHalf + armOut*1.15, handY, walkSwing], hasLongSleeve ? armR*0.84 : 0.040, hasLongSleeve ? armR*0.72 : 0.036, hasLongSleeve ? sleeveCol : skin, torsoPat, torsoSheen);
+    pushSphere([shHalf + armOut*1.15, handY - 0.02, walkSwing], 0.042, skin, 0.08);
+
+    // Shoes / Balgha / Boots / Heels
+    const shoeCol = gFeet ? gFeet.colorHex : '#2E3138';
+    const shoeH = gFeet && gFeet.meshType === 'boots_high' ? 0.28 : (gFeet && gFeet.meshType === 'boots_mid' ? 0.14 : 0.065);
+    pushBox([-hipHalf*0.48, ankleY - 0.02 + shoeH/2 - 0.03, walkSwing + 0.05], 0.10, shoeH, 0.20, shoeCol, 'solid', 0.35);
+    pushBox([hipHalf*0.48, ankleY - 0.02 + shoeH/2 - 0.03, -walkSwing + 0.05], 0.10, shoeH, 0.20, shoeCol, 'solid', 0.35);
+
+    // Waist belt / accessory
+    if (gWaist) {
+      pushBox([0, waistY + 0.01, 0.02], waistHalf * 2.15, gWaist.meshType === 'belt_wide' ? 0.06 : 0.036, 0.19, gWaist.colorHex, gWaist.pattern, 0.45);
+    }
+
+    // Headwear
+    if (gHead) {
+      const m = gHead.meshType;
+      if (m === 'cap' || m === 'cap_flat' || m === 'visor') {
+        pushSphere([0, headY + 0.07, stoopZ - 0.005], headR * 1.08, gHead.colorHex, 0.15, 0.72);
+        pushBox([0, headY + 0.05, stoopZ + 0.14], headR * 1.65, 0.024, 0.18, gHead.colorHex, 'solid', 0.15);
+      } else if (m === 'beanie' || m === 'chachia' || m === 'beret') {
+        pushSphere([0, headY + 0.09, stoopZ - 0.01], headR * 1.15, gHead.colorHex, 0.05, 0.78);
+      } else if (m === 'fez') {
+        pushBox([0, headY + headR * 1.05, stoopZ], headR * 1.45, 0.13, headR * 1.4, gHead.colorHex, 'solid', 0.08);
+      } else if (m === 'fedora' || m === 'sunhat' || m === 'bucket_hat') {
+        pushSphere([0, headY + 0.08, stoopZ], headR * 1.05, gHead.colorHex, 0.1, 0.72);
+        pushBox([0, headY + 0.05, stoopZ], headR * (m === 'sunhat' ? 3.2 : 2.3), 0.022, headR * 2.2, gHead.colorHex, 'solid', 0.08);
+      } else if (m === 'hijab' || m === 'turban') {
+        pushSphere([0, headY + 0.04, stoopZ - 0.015], headR * 1.24, gHead.colorHex, 0.35, 1.16);
+        if (m === 'hijab') pushCapsule([0, neckY, stoopZ + 0.01], [0, shY - 0.06, stoopZ + 0.02], headR*1.12, shHalf*0.72, gHead.colorHex, gHead.pattern, 0.25);
+      } else if (m === 'headphones') {
+        pushSphere([-headR*1.04, headY, stoopZ], 0.048, gHead.colorHex, 0.6, 1.2);
+        pushSphere([headR*1.04, headY, stoopZ], 0.048, gHead.colorHex, 0.6, 1.2);
+      } else if (m === 'tiara') {
+        pushBox([0, headY + headR * 0.92, stoopZ + 0.06], headR * 1.4, 0.036, 0.05, '#D4AF37', 'solid', 0.9);
+      }
+    }
+
+    // Face accessories
+    (byZone['face'] || []).forEach(fg => {
+      if (fg.meshType === 'face_mask') {
+        pushBox([0, headY - 0.055, stoopZ + headR * 0.92], headR * 1.15, 0.075, 0.06, fg.colorHex, 'solid', 0.05);
+      } else {
+        pushBox([-0.048, headY + 0.018, stoopZ + headR * 0.96], 0.066, 0.042, 0.03, '#101218', 'solid', 0.9);
+        pushBox([0.048, headY + 0.018, stoopZ + headR * 0.96], 0.066, 0.042, 0.03, '#101218', 'solid', 0.9);
+      }
+    });
+
+    // Neck accessories
+    (byZone['neck'] || []).forEach(ng => {
+      if (ng.meshType === 'tie') {
+        pushBox([0, (shY + waistY)/2 + 0.06, 0.14], 0.048, 0.34, 0.02, ng.colorHex, ng.pattern, 0.45);
+      } else if (ng.meshType === 'scarf' || ng.meshType === 'cheche') {
+        pushBox([0, neckY - 0.03, 0.05], 0.24, 0.09, 0.22, ng.colorHex, ng.pattern, 0.12);
+        pushBox([0.05, shY - 0.16, 0.14], 0.075, 0.28, 0.03, ng.colorHex, ng.pattern, 0.12);
+      } else {
+        pushBox([0, neckY - 0.04, 0.11], 0.14, 0.022, 0.06, ng.colorHex, 'solid', 0.85);
+      }
+    });
+
+    // Shoulders & Back (Cape, Selham, Backpack)
+    (byZone['shoulders_back'] || []).forEach(sb => {
+      if (sb.meshType === 'backpack') {
+        pushBox([0, (shY + waistY)/2, -0.18], 0.26, 0.36, 0.15, sb.colorHex, sb.pattern, 0.25);
+      } else {
+        pushCapsule([0, shY + 0.01, stoopZ - 0.09], [0, -0.55, -0.16], shHalf*1.05, shHalf*1.45, sb.colorHex, sb.pattern, 0.12);
+      }
+    });
+
+    // Watches & Wrists
+    (byZone['wrists_hands'] || []).forEach(wh => {
+      if (wh.meshType === 'cane') {
+        pushCapsule([shHalf + 0.14, handY - 0.02, 0.08], [shHalf + 0.16, ankleY - 0.04, 0.08], 0.016, 0.014, wh.colorHex, 'solid', 0.35);
+      } else {
+        pushBox([-shHalf - armOut*1.1, handY + 0.05, -walkSwing], 0.052, 0.036, 0.052, wh.colorHex, 'solid', 0.85);
+      }
+    });
+
+    // Bags
+    if (gBag) {
+      if (gBag.meshType === 'suitcase') {
+        pushBox([shHalf + 0.28, -0.52, 0.0], 0.26, 0.44, 0.16, gBag.colorHex, 'solid', 0.45);
+      } else {
+        pushBox([shHalf + 0.14, waistY - 0.22, 0.06], 0.18, 0.22, 0.10, gBag.colorHex, 'solid', 0.45);
+      }
+    }
+
+    // Sort back-to-front and render
+    prims.sort((a, b) => a.z - b.z);
+    for (let i = 0; i < prims.length; i++) prims[i].draw();
+
+    const glbText = state.customGlbLabel ? ` · .glb: ${state.customGlbLabel}` : '';
+    badge.textContent = `${state.heightCm} cm · ${Math.round(((yaw * 180 / Math.PI) % 360 + 360) % 360)}°${glbText}`;
+
+    requestAnimationFrame(render);
+  }
+
+  // Touch & Mouse orbit + pinch zoom + double-tap reset
+  let dragging = false, lastX = 0, lastY = 0, lastPinch = 0, lastTap = 0;
+  canvas.addEventListener('touchstart', e => {
+    if (e.touches.length === 1) {
+      const now = Date.now();
+      if (now - lastTap < 280) {
+        targetYaw = 0.24; targetPitch = 0.12; targetZoom = 1.0;
+      }
+      lastTap = now;
+      dragging = true;
+      lastX = e.touches[0].clientX;
+      lastY = e.touches[0].clientY;
+    } else if (e.touches.length === 2) {
+      dragging = false;
+      lastPinch = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
+    }
+  }, { passive: true });
+
+  canvas.addEventListener('touchmove', e => {
+    if (e.touches.length === 1 && dragging) {
+      const dx = e.touches[0].clientX - lastX;
+      const dy = e.touches[0].clientY - lastY;
+      targetYaw += dx * 0.011;
+      targetPitch = Math.max(-1.45, Math.min(1.45, targetPitch + dy * 0.009));
+      lastX = e.touches[0].clientX;
+      lastY = e.touches[0].clientY;
+    } else if (e.touches.length === 2) {
+      const dist = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
+      if (lastPinch > 0) {
+        targetZoom = Math.max(0.55, Math.min(2.2, targetZoom * (dist / lastPinch)));
+      }
+      lastPinch = dist;
+    }
+  }, { passive: true });
+
+  canvas.addEventListener('touchend', () => { dragging = false; lastPinch = 0; }, { passive: true });
+
+  canvas.addEventListener('mousedown', e => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
+  window.addEventListener('mousemove', e => {
+    if (!dragging) return;
+    targetYaw += (e.clientX - lastX) * 0.011;
+    targetPitch = Math.max(-1.45, Math.min(1.45, targetPitch + (e.clientY - lastY) * 0.009));
+    lastX = e.clientX; lastY = e.clientY;
+  });
+  window.addEventListener('mouseup', () => { dragging = false; });
+
+  window.Nasser3D = {
+    updateState(jsonStr) {
+      try {
+        const next = JSON.parse(jsonStr);
+        Object.assign(state, next);
+        if (state.photoBgDataUrl && state.photoBgDataUrl !== lastPhotoUrl) {
+          lastPhotoUrl = state.photoBgDataUrl;
+          photoImg = new Image();
+          photoImg.src = state.photoBgDataUrl;
+        }
+      } catch (e) {}
+    },
+    setView(yawDeg, pitchDeg, z) {
+      targetYaw = yawDeg * Math.PI / 180;
+      targetPitch = Math.max(-1.45, Math.min(1.45, pitchDeg * Math.PI / 180));
+      if (typeof z === 'number') targetZoom = Math.max(0.55, Math.min(2.2, z));
+    },
+    nudge(dYawDeg, dPitchDeg) {
+      targetYaw += dYawDeg * Math.PI / 180;
+      targetPitch = Math.max(-1.45, Math.min(1.45, targetPitch + dPitchDeg * Math.PI / 180));
+    },
+    setAutoRotate(flag) { autoRotate = !!flag; },
+    capture() {
+      try {
+        const url = canvas.toDataURL('image/png');
+        if (window.AndroidBridge && window.AndroidBridge.onSnapshot) {
+          window.AndroidBridge.onSnapshot(url);
+        }
+      } catch (e) {}
+    }
+  };
+
+  requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>

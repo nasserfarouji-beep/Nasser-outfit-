@@ -38,6 +38,15 @@ interface AtelierDao {
     @Delete
     suspend fun deleteWardrobeItem(item: WardrobeItemEntity)
 
+    @Query("UPDATE wardrobe_items SET isFavorite = :favorite WHERE id = :itemId")
+    suspend fun setWardrobeFavorite(itemId: Long, favorite: Boolean)
+
+    @Query("UPDATE wardrobe_items SET wearCount = wearCount + 1, lastWornAt = :wornAt WHERE id = :itemId")
+    suspend fun incrementWearCount(itemId: Long, wornAt: Long)
+
+    @Query("UPDATE wardrobe_items SET priceAmount = :price WHERE id = :itemId")
+    suspend fun updateWardrobePrice(itemId: Long, price: Double)
+
     // Saved Looks
     @Query("SELECT * FROM saved_looks ORDER BY createdAt DESC")
     fun observeSavedLooks(): Flow<List<SavedLookEntity>>
@@ -60,4 +69,30 @@ interface AtelierDao {
 
     @Delete
     suspend fun deletePreset(preset: OutfitPresetEntity)
+
+    // Planned Outfits (v2)
+    @Query("SELECT * FROM planned_outfits ORDER BY dateIso DESC, createdAt DESC")
+    fun observePlannedOutfits(): Flow<List<PlannedOutfitEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPlannedOutfit(plan: PlannedOutfitEntity): Long
+
+    @Query("UPDATE planned_outfits SET worn = :worn WHERE id = :planId")
+    suspend fun setPlanWorn(planId: Long, worn: Boolean)
+
+    @Delete
+    suspend fun deletePlannedOutfit(plan: PlannedOutfitEntity)
+
+    // Wishlist (v2)
+    @Query("SELECT * FROM wishlist_items ORDER BY purchased ASC, createdAt DESC")
+    fun observeWishlist(): Flow<List<WishlistItemEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertWishlistItem(item: WishlistItemEntity): Long
+
+    @Query("UPDATE wishlist_items SET purchased = :purchased WHERE id = :itemId")
+    suspend fun setWishlistPurchased(itemId: Long, purchased: Boolean)
+
+    @Delete
+    suspend fun deleteWishlistItem(item: WishlistItemEntity)
 }

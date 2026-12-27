@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">ناصر أوتفيت</string>
+    <string name="brand_wordmark">NASSER OUTFIT</string>
+    <string name="brand_subtitle">خزانة 3D ومصمم أزياء ذكي</string>
+    <string name="nav_studio">الخزانة 3D</string>
+    <string name="nav_wardrobe">ملابسي</string>
+    <string name="nav_looks">إطلالات</string>
+    <string name="nav_settings">الإعدادات</string>
+    <string name="category_all">الكل</string>
+    <string name="category_tops">علوي</string>
+    <string name="category_bottoms">سفلي</string>
+    <string name="category_full_outfits">أطقم</string>
+    <string name="category_shoes">أحذية</string>
+    <string name="category_accessories">إكسسوارات</string>
+    <string name="action_retry">إعادة المحاولة</string>
+    <string name="action_cancel">إلغاء</string>
+    <string name="action_delete">حذف</string>
+    <string name="action_done">تم</string>
+    <string name="camera_permission_title">مطلوب إذن الكاميرا</string>
+    <string name="camera_permission_rationale">يستخدم التطبيق الكاميرا محلياً لالتقاط صورك وملابسك فقط.</string>
+    <string name="camera_permission_denied_message">إذن الكاميرا معطّل. فعّله من الإعدادات أو اختر صورة من المعرض.</string>
+</resources>

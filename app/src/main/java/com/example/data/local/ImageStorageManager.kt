@@ -60,6 +60,9 @@ class ImageStorageManager(private val context: Context) {
         }
     }
 
+    fun loadBitmapFromUriSafe(uri: Uri, maxDimensionPx: Int = 720): Bitmap? =
+        runCatching { decodeSampledAndOrientedBitmap(uri, maxDimensionPx) }.getOrNull()
+
     suspend fun saveCompressedFromFile(
         sourceFile: File,
         isWardrobeItem: Boolean,
